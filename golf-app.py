@@ -87,6 +87,30 @@ if "open_edit_ids" not in st.session_state:
 if "add_form_open" not in st.session_state:
     st.session_state.add_form_open = False
 
+LOCAL_COURSES = [
+    "Ambassador Golf Club",
+    "Belleview Golf Club",
+    "Coachwood Golf & Country Club",
+    "Dominion Golf & Country Club",
+    "Erie Shores Golf & Country Club",
+    "Fox Glen Golf Club",
+    "Hydeaway Golf Club",
+    "Kingsville Golf & Country Club",
+    "Orchard View Golf Course",
+    "Oxley Beach Golf Course",
+    "Rochester Place Golf Club & Resort",
+    "Roseland Golf & Curling Club",
+    "Royal Estate Golf Club",
+    "Seven Lakes Championship Golf",
+    "Sutton Creek Golf Club",
+]
+
+COURSE_OPTIONS = (
+    ["-- Select Golf Course --"]
+    + LOCAL_COURSES
+    + ["Other / Out of Town"]
+)
+
 TWELVE_HOUR_SLOTS = [
     f"{h}:{m:02d}"
     for h in [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
@@ -199,6 +223,39 @@ def render_time_ampm_picker(
             key=f"ampm_{key_suffix}",
         )
     return format_12h_ampm(chosen_slot, chosen_ampm or default_ampm)
+
+
+def render_course_picker(current_course="", key_suffix=""):
+    """Dropdown of local courses plus write-in box for out-of-town courses."""
+    cur = str(current_course).strip()
+    if cur in LOCAL_COURSES:
+        default_idx = COURSE_OPTIONS.index(cur)
+        default_custom = ""
+    elif cur:
+        default_idx = COURSE_OPTIONS.index("Other / Out of Town")
+        default_custom = cur
+    else:
+        default_idx = 0
+        default_custom = ""
+
+    chosen_opt = st.selectbox(
+        "Golf Course",
+        options=COURSE_OPTIONS,
+        index=default_idx,
+        key=f"course_sel_{key_suffix}",
+    )
+    custom_course = st.text_input(
+        "If Other / Out of Town, enter course name:",
+        value=default_custom,
+        placeholder="e.g., Forest City National (London)",
+        key=f"course_custom_{key_suffix}",
+    )
+
+    if chosen_opt == "Other / Out of Town":
+        return custom_course.strip()
+    if chosen_opt == "-- Select Golf Course --":
+        return ""
+    return chosen_opt
 
 
 @st.cache_data(ttl=60)
@@ -367,7 +424,7 @@ today_date = local_today()
 if st.session_state.add_form_open:
     add_btn_label = "✖️ Close New Tee Time Form"
 else:
-    add_btn_label = "➕ Post a Booked Tee Time (Captains)"
+    add_btn_label = "➕ Post a Booked Tee Time"
 
 if st.button(
     add_btn_label,
@@ -383,9 +440,9 @@ if st.session_state.add_form_open:
         with st.form("new_tee_time_form", clear_on_submit=True):
             c1, c2 = st.columns(2)
             with c1:
-                course = st.text_input(
-                    "Golf Course",
-                    placeholder="e.g., Ambassador Golf Club",
+                final_course = render_course_picker(
+                    current_course="",
+                    key_suffix="new",
                 )
                 booker_choice = st.selectbox(
                     "Your Name (Player 1)",
@@ -415,8 +472,10 @@ if st.session_state.add_form_open:
                 else:
                     final_booker = booker_choice
 
-                if not course.strip() or final_booker in ["", "-- Select Player --"]:
-                    st.error("Please enter the Golf Course and select or enter your name.")
+                if not final_course or final_booker in ["", "-- Select Player --"]:
+                    st.error(
+                        "Please select or enter a Golf Course and your name."
+                    )
                 else:
                     existing_ids = pd.to_numeric(
                         tee_df["id"], errors="coerce"
@@ -424,7 +483,7 @@ if st.session_state.add_form_open:
                     new_id = int(existing_ids.max()) + 1 if not existing_ids.empty else 1
                     new_row = [
                         new_id,
-                        course.strip(),
+                        final_course,
                         str(t_date),
                         formatted_new_time,
                         final_booker,
@@ -438,7 +497,7 @@ if st.session_state.add_form_open:
                     if ok:
                         st.session_state.add_form_open = False
                         st.toast(
-                            f"Added {formatted_new_time} at {course}!",
+                            f"Added {formatted_new_time} at {final_course}!",
                             icon="⛳",
                         )
                         st.rerun()
@@ -538,10 +597,9 @@ else:
                     cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
                     with st.container(border=True):
                         with st.form(f"edit_form_{tid}"):
-                            edit_course = st.text_input(
-                                "Course",
-                                value=str(row["course_name"]),
-                                key=f"ec_{tid}",
+                            edit_course = render_course_picker(
+                                current_course=str(row["course_name"]),
+                                key_suffix=f"edit_{tid}",
                             )
                             edit_date = st.date_input(
                                 "Date",
@@ -569,13 +627,15 @@ else:
                                 )
 
                             if save_edit:
-                                if not edit_course.strip():
-                                    st.error("Course name cannot be empty.")
+                                if not edit_course:
+                                    st.error(
+                                        "Please select or enter a Golf Course."
+                                    )
                                 else:
                                     ok, msg = update_tee_details_in_sheet(
                                         DEFAULT_GOOGLE_SHEET_URL,
                                         tid,
-                                        edit_course.strip(),
+                                        edit_course,
                                         str(edit_date),
                                         formatted_edit_time,
                                     )
