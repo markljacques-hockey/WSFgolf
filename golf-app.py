@@ -18,30 +18,34 @@ except ImportError:
     HAS_GSPREAD = False
 
 st.set_page_config(
-    page_title="WSF Golf Registration",
+    page_title="WSF Golf Day Registration",
     page_icon="⛳",
     layout="wide",
 )
 
-# Distinct border colors for each scheduled tee time card
+# High-contrast, distinct frame colors for each scheduled tee time
 CARD_PALETTE = [
-    {"border": "#16a34a", "bg": "rgba(22, 163, 74, 0.06)"},    # Emerald Green
-    {"border": "#2563eb", "bg": "rgba(37, 99, 235, 0.06)"},    # Royal Blue
-    {"border": "#eab308", "bg": "rgba(234, 179, 8, 0.07)"},    # Gold / Yellow
-    {"border": "#dc2626", "bg": "rgba(220, 38, 38, 0.06)"},    # Crimson Red
-    {"border": "#9333ea", "bg": "rgba(147, 51, 234, 0.06)"},   # Purple
-    {"border": "#0d9488", "bg": "rgba(13, 148, 136, 0.06)"},   # Teal
-    {"border": "#ea580c", "bg": "rgba(234, 88, 12, 0.06)"},    # Orange
-    {"border": "#db2777", "bg": "rgba(219, 39, 119, 0.06)"},   # Pink
+    {"border": "#16a34a", "bg": "rgba(22, 163, 74, 0.08)"},    # Emerald Green
+    {"border": "#2563eb", "bg": "rgba(37, 99, 235, 0.08)"},    # Royal Blue
+    {"border": "#f59e0b", "bg": "rgba(245, 158, 11, 0.10)"},   # Amber Gold
+    {"border": "#dc2626", "bg": "rgba(220, 38, 38, 0.08)"},    # Crimson Red
+    {"border": "#9333ea", "bg": "rgba(147, 51, 234, 0.08)"},   # Vivid Purple
+    {"border": "#0891b2", "bg": "rgba(8, 145, 178, 0.08)"},    # Cyan / Teal
+    {"border": "#ea580c", "bg": "rgba(234, 88, 12, 0.08)"},    # Burnt Orange
+    {"border": "#db2777", "bg": "rgba(219, 39, 119, 0.08)"},   # Magenta Pink
 ]
 
 palette_css = "\n".join(
     f"""
-    div[data-testid="stVerticalBlockBorderWrapper"]:has(.tee-card-color-{i}) {{
-        border: 3px solid {c['border']} !important;
+    div[data-testid="stVerticalBlockBorderWrapper"]:has(.tee-card-color-{i}),
+    div[data-testid="stContainer"]:has(.tee-card-color-{i}) {{
+        border: 4px solid {c['border']} !important;
+        border-left: 10px solid {c['border']} !important;
         border-radius: 14px !important;
         background-color: {c['bg']} !important;
-        box-shadow: 0 3px 10px rgba(0, 0, 0, 0.12) !important;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.14) !important;
+        padding: 4px 2px !important;
+        margin-bottom: 10px !important;
     }}
     """
     for i, c in enumerate(CARD_PALETTE)
@@ -49,28 +53,79 @@ palette_css = "\n".join(
 
 st.markdown(f"""
 <style>
+/* Compact top page padding to eliminate extra blank space above the title */
+.block-container {{
+    padding-top: 1.1rem !important;
+    padding-bottom: 1.5rem !important;
+}}
+header[data-testid="stHeader"] {{
+    background: transparent !important;
+    height: 2.2rem !important;
+}}
+
+/* Single-line responsive title matching your Hockey app */
+.app-main-title {{
+    font-size: clamp(1.22rem, 5.2vw, 1.95rem);
+    font-weight: 800;
+    line-height: 1.15;
+    margin: 0 0 8px 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}}
+
 div[data-testid="stButton"] button {{
     border-radius: 12px !important;
-    min-height: 46px !important;
+    min-height: 44px !important;
     font-weight: 800 !important;
+}}
+
+/* Keep top action buttons compact and side-by-side on mobile & desktop */
+div[data-testid="stHorizontalBlock"]:has(.st-key-toggle_add_form) {{
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 8px !important;
+    margin-bottom: 4px !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(.st-key-toggle_add_form) > div[data-testid="stColumn"]:nth-child(1) {{
+    flex: 2.2 1 0 !important;
+    min-width: 0 !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(.st-key-toggle_add_form) > div[data-testid="stColumn"]:nth-child(2) {{
+    flex: 1 1 0 !important;
+    min-width: 0 !important;
 }}
 
 /* Prominent Green Button for Posting a Booked Tee Time */
 .st-key-toggle_add_form button {{
     background-color: #16a34a !important;
-    border: 3px solid #86efac !important;
-    min-height: 58px !important;
-    box-shadow: 0 4px 12px rgba(22, 163, 74, 0.38) !important;
+    border: 2px solid #86efac !important;
+    min-height: 50px !important;
+    padding: 8px 10px !important;
+    box-shadow: 0 3px 10px rgba(22, 163, 74, 0.35) !important;
 }}
 .st-key-toggle_add_form button p,
 .st-key-toggle_add_form button span {{
     color: #ffffff !important;
-    font-size: 1.12rem !important;
+    font-size: clamp(0.92rem, 3.6vw, 1.06rem) !important;
     font-weight: 800 !important;
+    white-space: nowrap !important;
     text-shadow: 0 1px 2px rgba(0, 0, 0, 0.30) !important;
 }}
 .st-key-toggle_add_form button:hover {{
     background-color: #15803d !important;
+}}
+
+/* Compact Refresh Button alongside it */
+.st-key-refresh_sheet_btn button {{
+    min-height: 50px !important;
+    padding: 8px 8px !important;
+}}
+.st-key-refresh_sheet_btn button p,
+.st-key-refresh_sheet_btn button span {{
+    font-size: clamp(0.88rem, 3.3vw, 1.00rem) !important;
+    white-space: nowrap !important;
 }}
 
 {palette_css}
@@ -226,7 +281,6 @@ def render_time_ampm_picker(
 
 
 def render_course_picker(current_course="", key_suffix=""):
-    """Dropdown of local courses plus write-in box for out-of-town courses."""
     cur = str(current_course).strip()
     if cur in LOCAL_COURSES:
         default_idx = COURSE_OPTIONS.index(cur)
@@ -405,12 +459,36 @@ def build_player_options(roster_df):
     return ["-- Select Player --"] + regulars + spares + ["Other / Guest"]
 
 
-# --- UI HEADER & TOP BAR ---
-st.title("⛳ WSF Golf Day Registration")
+# --- COMPACT SINGLE-LINE HEADER & SIDE-BY-SIDE ACTION BAR ---
+st.markdown(
+    '<div class="app-main-title">⛳ WSF Golf Day Registration</div>',
+    unsafe_allow_html=True,
+)
 
-if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True):
-    load_golf_data.clear()
-    st.rerun()
+if st.session_state.add_form_open:
+    add_btn_label = "✖️ Close Form"
+else:
+    add_btn_label = "➕ Post Booked Tee Time"
+
+act_c1, act_c2 = st.columns([2.2, 1])
+with act_c1:
+    if st.button(
+        add_btn_label,
+        type="primary",
+        use_container_width=True,
+        key="toggle_add_form",
+    ):
+        st.session_state.add_form_open = not st.session_state.add_form_open
+        st.rerun()
+with act_c2:
+    if st.button(
+        "🔄 Refresh",
+        type="secondary",
+        use_container_width=True,
+        key="refresh_sheet_btn",
+    ):
+        load_golf_data.clear()
+        st.rerun()
 
 tee_df, ros_df, err_msg = load_golf_data(DEFAULT_GOOGLE_SHEET_URL)
 if err_msg:
@@ -419,21 +497,6 @@ if err_msg:
 
 player_options = build_player_options(ros_df)
 today_date = local_today()
-
-# --- SECTION 1: POST A NEW TEE TIME (Prominent Green Button) ---
-if st.session_state.add_form_open:
-    add_btn_label = "✖️ Close New Tee Time Form"
-else:
-    add_btn_label = "➕ Post a Booked Tee Time"
-
-if st.button(
-    add_btn_label,
-    type="primary",
-    use_container_width=True,
-    key="toggle_add_form",
-):
-    st.session_state.add_form_open = not st.session_state.add_form_open
-    st.rerun()
 
 if st.session_state.add_form_open:
     with st.container(border=True):
@@ -504,8 +567,6 @@ if st.session_state.add_form_open:
                     else:
                         st.error(msg)
 
-st.divider()
-
 # --- SPLIT ACTIVE (TODAY & UPCOMING) VS PAST TEE TIMES ---
 if not tee_df.empty:
     tee_df["_parsed_date"] = tee_df["tee_date"].apply(parse_date_safe)
@@ -532,11 +593,11 @@ else:
     past_df = tee_df.copy()
 
 # --- SECTION 2: ACTIVE FOURSOMES (TODAY & FUTURE DATES ONLY) ---
-st.subheader("🏌️ Upcoming & Today's Foursomes")
+st.markdown("#### 🏌️ Upcoming & Today's Foursomes")
 
 if active_df.empty:
     st.info(
-        "No upcoming tee times on the board. Tap 'Post a Booked Tee Time' "
+        "No upcoming tee times on the board. Tap 'Post Booked Tee Time' "
         "above after booking with the course to add one!"
     )
 else:
@@ -544,7 +605,12 @@ else:
 
     for idx, row in active_df.iterrows():
         tid = str(row["id"]).strip()
-        color_idx = idx % len(CARD_PALETTE)
+        try:
+            color_idx = (int(float(tid)) - 1) % len(CARD_PALETTE)
+        except Exception:
+            color_idx = idx % len(CARD_PALETTE)
+        card_theme = CARD_PALETTE[color_idx]
+
         is_today = parse_date_safe(row["tee_date"]) == today_date
         if is_today:
             date_badge = f"📅 {row['tee_date']} (TODAY)"
@@ -555,8 +621,10 @@ else:
         with cols[idx % 2]:
             with st.container(border=True):
                 st.markdown(
-                    f'<span class="tee-card-color-{color_idx}" '
-                    f'style="display:none;"></span>',
+                    f'<div class="tee-card-color-{color_idx}" '
+                    f'style="height: 8px; width: 100%; border-radius: 6px; '
+                    f'background-color: {card_theme["border"]}; '
+                    f'margin-bottom: 6px;"></div>',
                     unsafe_allow_html=True,
                 )
 
