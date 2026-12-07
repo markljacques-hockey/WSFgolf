@@ -2,7 +2,13 @@ import streamlit as st
 import pandas as pd
 import json
 import re
-from datetime import datetime, time, date
+from datetime import datetime, time, date, timedelta, timezone
+
+try:
+    from zoneinfo import ZoneInfo
+    LOCAL_TZ = ZoneInfo("America/Toronto")
+except Exception:
+    LOCAL_TZ = timezone(timedelta(hours=-5))
 
 try:
     import gspread
@@ -32,6 +38,22 @@ div[data-testid="stLinkButton"] a {
 # Your WSF Golf Google Sheet URL
 DEFAULT_GOOGLE_SHEET_URL = "https://docs.google.com/spreadsheets/d/1R5Lj6JC90CJko_aI7hcB4FVwIXN2UjuocBkLZwJIJus/edit"
 
+if "edit_close_counts" not in st.session_state:
+    st.session_state.edit_close_counts = {}
+if "add_close_count" not in st.session_state:
+    st.session_state.add_close_count = 0
+
+# 12-hour dropdown choices (1:00 to 12:55 in 5-minute intervals)
+TWELVE_HOUR_SLOTS = [
+    f"{h}:{m:02d}"
+    for h in [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    for m in range(0, 60, 5)
+]
+
+def local_today():
+    """Returns current calendar date in Windsor/Toronto local time."""
+    return datetime.now(timezone.utc).astimezone(LOCAL_TZ).date()
+
 # --- GOOGLE SHEETS CONNECTION ---
 @st.cache_resource
 def _authorize_gspread_cached(creds_json_str):
@@ -60,10 +82,13 @@ def extract_sheet_id(sheet_url):
     return m.group(1) if m else None
 
 def parse_date_safe(date_str):
-    try:
-        return datetime.strptime(str(date_str).strip(), "%Y-%m-%d").date()
-    except Exception:
-        return date.today()
+    s = str(date_str).strip()
+    for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(s, fmt).date()
+        except Exception:
+            continue
+    return local_today()
 
 def parse_time_safe(time_str):
     s = str(time_str).strip()
@@ -74,6 +99,44 @@ def parse_time_safe(time_str):
             continue
     return time(8, 30)
 
+def split_12h_ampm(time_str):
+    t_obj = parse_time_safe(time_str)
+    ampm = "PM" if t_obj.hour >= 12 else "AM"
+    h12 = t_obj.hour % 12
+    if h12 == 0:
+        h12 = 12
+    m_snap = (t_obj.minute // 5) * 5
+    slot = f"{h12}:{m_snap:02d}"
+    if slot not in TWELVE_HOUR_SLOTS:
+        slot = "8:30"
+    return slot, ampm
+
+def format_12h_ampm(slot_str, ampm_str):
+    ampm = ampm_str if ampm_str in ("AM", "PM") else "AM"
+    dt = datetime.strptime(f"{slot_str} {ampm}", "%I:%M %p")
+    return dt.strftime("%I:%M %p")
+
+def render_time_ampm_picker(label_prefix, default_slot="8:30", default_ampm="AM", key_suffix=""):
+    t_col, ap_col = st.columns([1.3, 1])
+    with t_col:
+        idx = TWELVE_HOUR_SLOTS.index(default_slot) if default_slot in TWELVE_HOUR_SLOTS else TWELVE_HOUR_SLOTS.index("8:30")
+        chosen_slot = st.selectbox(
+            f"{label_prefix} Time",
+            options=TWELVE_HOUR_SLOTS,
+            index=idx,
+            key=f"slot_{key_suffix}"
+        )
+    with ap_col:
+        chosen_ampm = st.segmented_control(
+            "AM / PM",
+            options=["AM", "PM"],
+            default=default_ampm,
+            selection_mode="single",
+            key=f"ampm_{key_suffix}"
+        )
+    return format_12h_ampm(chosen_slot, chosen_ampm or default_ampm)
+
+@st.cache_data(ttl=60)
 def load_golf_data(sheet_url):
     client, err = get_gspread_client()
     if err:
@@ -115,6 +178,7 @@ def append_tee_time_to_sheet(sheet_url, new_row_list):
         spreadsheet = client.open_by_key(sid)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         ws_tee.append_row(new_row_list, value_input_option="USER_ENTERED")
+        load_golf_data.clear()
         return True, "Added!"
     except Exception as e:
         return False, f"Error saving tee time: {e}"
@@ -135,6 +199,7 @@ def update_tee_details_in_sheet(sheet_url, tee_id, new_course, new_date_str, new
                     [[new_course, new_date_str, new_time_str]],
                     value_input_option="USER_ENTERED"
                 )
+                load_golf_data.clear()
                 return True, "Tee time updated!"
         return False, "Tee time row not found."
     except Exception as e:
@@ -152,6 +217,7 @@ def delete_tee_time_in_sheet(sheet_url, tee_id):
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
                 ws_tee.delete_rows(r_idx)
+                load_golf_data.clear()
                 return True, "Tee time removed."
         return False, "Tee time row not found."
     except Exception as e:
@@ -173,8 +239,10 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
                 current_val = row[col_idx - 1].strip() if len(row) >= col_idx else ""
                 if current_val == "":
                     ws_tee.update_cell(r_idx, col_idx, player_name)
+                    load_golf_data.clear()
                     return True, "Spot claimed!"
                 else:
+                    load_golf_data.clear()
                     return False, "Someone just claimed that spot!"
         return False, "Tee time row not found."
     except Exception as e:
@@ -199,6 +267,7 @@ st.title("⛳ WSF Golf Day Registration")
 top_c1, top_c2 = st.columns(2)
 with top_c1:
     if st.button("🔄 Refresh Sheet", type="secondary", use_container_width=True):
+        load_golf_data.clear()
         st.rerun()
 with top_c2:
     st.link_button("📄 Open Google Sheet", DEFAULT_GOOGLE_SHEET_URL, use_container_width=True)
@@ -209,21 +278,26 @@ if err_msg:
     st.stop()
 
 player_options = build_player_options(ros_df)
+today_date = local_today()
 
 # --- SECTION 1: POST A NEW TEE TIME ---
-with st.expander("➕ Post a Booked Tee Time (Captains)", expanded=False):
-    with st.form("new_tee_time_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
+add_count = st.session_state.add_close_count
+add_label = "➕ Post a Booked Tee Time (Captains)" + ("\u200b" * add_count)
+with st.expander(add_label, expanded=False):
+    with st.form(f"new_tee_time_form_{add_count}", clear_on_submit=True):
+        c1, c2 = st.columns(2)
         with c1:
             course = st.text_input("Golf Course", placeholder="e.g., Ambassador Golf Club")
-        with c2:
-            t_date = st.date_input("Date")
-        with c3:
-            # step=300 gives a clean 5-minute dropdown time wheel
-            t_time = st.time_input("Tee Time", value=time(8, 30), step=300)
-        with c4:
             booker_choice = st.selectbox("Your Name (Player 1)", options=player_options)
             custom_booker = st.text_input("If Guest, enter name:", placeholder="Guest Full Name")
+        with c2:
+            t_date = st.date_input("Date", value=today_date)
+            formatted_new_time = render_time_ampm_picker(
+                label_prefix="Tee",
+                default_slot="8:30",
+                default_ampm="AM",
+                key_suffix=f"new_{add_count}"
+            )
 
         if st.form_submit_button("Add Tee Time to Board", type="primary", use_container_width=True):
             final_booker = custom_booker.strip() if booker_choice == "Other / Guest" else booker_choice
@@ -236,7 +310,7 @@ with st.expander("➕ Post a Booked Tee Time (Captains)", expanded=False):
                     new_id,
                     course.strip(),
                     str(t_date),
-                    t_time.strftime("%I:%M %p"),
+                    formatted_new_time,
                     final_booker,
                     "",
                     "",
@@ -244,28 +318,50 @@ with st.expander("➕ Post a Booked Tee Time (Captains)", expanded=False):
                 ]
                 ok, msg = append_tee_time_to_sheet(DEFAULT_GOOGLE_SHEET_URL, new_row)
                 if ok:
-                    st.success(f"Added {t_time.strftime('%I:%M %p')} at {course}!")
+                    st.session_state.add_close_count += 1
+                    st.toast(f"Added {formatted_new_time} at {course}!", icon="⛳")
                     st.rerun()
                 else:
                     st.error(msg)
 
 st.divider()
 
-# --- SECTION 2: AVAILABLE FOURSOMES ---
-st.subheader("🏌️ Available Foursomes")
-
-if tee_df.empty:
-    st.info("No tee times posted yet. Expand the section above after booking with the course to add the first foursome!")
-else:
-    # Sort chronologically using parsed date and time
+# --- SPLIT ACTIVE (TODAY & UPCOMING) VS PAST TEE TIMES ---
+if not tee_df.empty:
+    tee_df["_parsed_date"] = tee_df["tee_date"].apply(parse_date_safe)
     tee_df["_sort_dt"] = tee_df.apply(
-        lambda r: datetime.combine(parse_date_safe(r["tee_date"]), parse_time_safe(r["tee_time"])),
+        lambda r: datetime.combine(r["_parsed_date"], parse_time_safe(r["tee_time"])),
         axis=1
     )
-    tee_df = tee_df.sort_values(by="_sort_dt").drop(columns=["_sort_dt"]).reset_index(drop=True)
+    active_df = (
+        tee_df[tee_df["_parsed_date"] >= today_date]
+        .sort_values(by="_sort_dt")
+        .drop(columns=["_parsed_date", "_sort_dt"])
+        .reset_index(drop=True)
+    )
+    past_df = (
+        tee_df[tee_df["_parsed_date"] < today_date]
+        .sort_values(by="_sort_dt", ascending=False)
+        .drop(columns=["_parsed_date", "_sort_dt"])
+        .reset_index(drop=True)
+    )
+else:
+    active_df = tee_df.copy()
+    past_df = tee_df.copy()
+
+# --- SECTION 2: ACTIVE FOURSOMES (TODAY & FUTURE DATES ONLY) ---
+st.subheader("🏌️ Upcoming & Today's Foursomes")
+
+if active_df.empty:
+    st.info("No upcoming tee times on the board. Expand the section above after booking with the course to add one!")
+else:
     cols = st.columns(2)
 
-    for idx, row in tee_df.iterrows():
+    for idx, row in active_df.iterrows():
+        tid = str(row["id"]).strip()
+        is_today = (parse_date_safe(row["tee_date"]) == today_date)
+        date_badge = f"📅 {row['tee_date']} (TODAY)" if is_today else f"📅 {row['tee_date']}"
+
         with cols[idx % 2]:
             with st.container(border=True):
                 players = [str(row[f"player{i}"]).strip() for i in range(1, 5)]
@@ -274,28 +370,27 @@ else:
                 h1, h2 = st.columns([3, 1])
                 with h1:
                     st.markdown(f"### {row['tee_time']} — {row['course_name']}")
-                    st.caption(f"📅 {row['tee_date']}")
+                    st.caption(date_badge)
                 with h2:
                     if open_spots == 0:
                         st.error("FULL (4/4)")
                     else:
                         st.success(f"{open_spots} Open")
 
-                # Edit Date / Time / Course expander right inside the card
-                with st.expander("✏️ Edit Date, Time or Course", expanded=False):
-                    with st.form(f"edit_form_{row['id']}"):
-                        ec1, ec2, ec3 = st.columns([2, 1.5, 1.5])
-                        with ec1:
-                            edit_course = st.text_input("Course", value=str(row["course_name"]), key=f"ec_{row['id']}")
-                        with ec2:
-                            edit_date = st.date_input("Date", value=parse_date_safe(row["tee_date"]), key=f"ed_{row['id']}")
-                        with ec3:
-                            edit_time = st.time_input(
-                                "Time",
-                                value=parse_time_safe(row["tee_time"]),
-                                step=300,
-                                key=f"et_{row['id']}"
-                            )
+                close_count = st.session_state.edit_close_counts.get(tid, 0)
+                edit_label = "✏️ Edit Date, Time or Course" + ("\u200b" * close_count)
+
+                with st.expander(edit_label, expanded=False):
+                    cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
+                    with st.form(f"edit_form_{tid}_{close_count}"):
+                        edit_course = st.text_input("Course", value=str(row["course_name"]), key=f"ec_{tid}_{close_count}")
+                        edit_date = st.date_input("Date", value=parse_date_safe(row["tee_date"]), key=f"ed_{tid}_{close_count}")
+                        formatted_edit_time = render_time_ampm_picker(
+                            label_prefix="Tee",
+                            default_slot=cur_slot,
+                            default_ampm=cur_ampm,
+                            key_suffix=f"edit_{tid}_{close_count}"
+                        )
 
                         btn_c1, btn_c2 = st.columns(2)
                         with btn_c1:
@@ -309,19 +404,23 @@ else:
                             else:
                                 ok, msg = update_tee_details_in_sheet(
                                     DEFAULT_GOOGLE_SHEET_URL,
-                                    row["id"],
+                                    tid,
                                     edit_course.strip(),
                                     str(edit_date),
-                                    edit_time.strftime("%I:%M %p")
+                                    formatted_edit_time
                                 )
                                 if ok:
+                                    st.session_state.edit_close_counts[tid] = close_count + 1
+                                    st.toast("Tee time updated!", icon="✅")
                                     st.rerun()
                                 else:
                                     st.error(msg)
 
                         if del_tee:
-                            ok, msg = delete_tee_time_in_sheet(DEFAULT_GOOGLE_SHEET_URL, row["id"])
+                            ok, msg = delete_tee_time_in_sheet(DEFAULT_GOOGLE_SHEET_URL, tid)
                             if ok:
+                                st.session_state.edit_close_counts.pop(tid, None)
+                                st.toast("Tee time removed.", icon="🗑️")
                                 st.rerun()
                             else:
                                 st.error(msg)
@@ -340,26 +439,34 @@ else:
                             selected = st.selectbox(
                                 f"Spot {slot_num}",
                                 options=player_options,
-                                key=f"sel_{row['id']}_{slot_num}",
+                                key=f"sel_{tid}_{slot_num}",
                                 label_visibility="collapsed"
                             )
                             guest_name = ""
                             if selected == "Other / Guest":
                                 guest_name = st.text_input(
                                     "Guest Name",
-                                    key=f"guest_{row['id']}_{slot_num}",
+                                    key=f"guest_{tid}_{slot_num}",
                                     placeholder="Enter guest name...",
                                     label_visibility="collapsed"
                                 )
                         with c_btn:
-                            if st.button("Join", key=f"btn_{row['id']}_{slot_num}", use_container_width=True):
+                            if st.button("Join", key=f"btn_{tid}_{slot_num}", use_container_width=True):
                                 final_name = guest_name.strip() if selected == "Other / Guest" else selected
                                 if final_name in ["", "-- Select Player --"]:
                                     st.toast("Select your name first!", icon="⚠️")
                                 else:
-                                    ok, msg = claim_spot_in_sheet(DEFAULT_GOOGLE_SHEET_URL, row["id"], col_name, final_name)
+                                    ok, msg = claim_spot_in_sheet(DEFAULT_GOOGLE_SHEET_URL, tid, col_name, final_name)
                                     if ok:
                                         st.rerun()
                                     else:
                                         st.warning(msg)
                                         st.rerun()
+
+# --- OPTIONAL COLLAPSED HISTORY FOR PAST DATES ---
+if not past_df.empty:
+    st.divider()
+    with st.expander(f"📜 Completed / Past Tee Times ({len(past_df)})", expanded=False):
+        for _, prow in past_df.iterrows():
+            foursome = [str(prow[f"player{i}"]).strip() for i in range(1, 5) if str(prow[f"player{i}"]).strip()]
+            st.write(f"**{prow['tee_date']} — {prow['tee_time']} @ {prow['course_name']}:** {', '.join(foursome)}")
