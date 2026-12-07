@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 import json
 import re
-from datetime import datetime
+from datetime import datetime, time, date
 
 try:
     import gspread
@@ -18,7 +18,7 @@ st.markdown("""
 <style>
 div[data-testid="stButton"] button {
     border-radius: 12px !important;
-    min-height: 48px !important;
+    min-height: 46px !important;
     font-weight: 800 !important;
 }
 div[data-testid="stLinkButton"] a {
@@ -32,7 +32,7 @@ div[data-testid="stLinkButton"] a {
 # Your WSF Golf Google Sheet URL
 DEFAULT_GOOGLE_SHEET_URL = "https://docs.google.com/spreadsheets/d/1R5Lj6JC90CJko_aI7hcB4FVwIXN2UjuocBkLZwJIJus/edit"
 
-# --- GOOGLE SHEETS CONNECTION (Same pattern as hockey_app.py) ---
+# --- GOOGLE SHEETS CONNECTION ---
 @st.cache_resource
 def _authorize_gspread_cached(creds_json_str):
     creds_dict = json.loads(creds_json_str)
@@ -59,6 +59,21 @@ def extract_sheet_id(sheet_url):
     m = re.search(r"/spreadsheets/d/([a-zA-Z0-9-_]+)", sheet_url)
     return m.group(1) if m else None
 
+def parse_date_safe(date_str):
+    try:
+        return datetime.strptime(str(date_str).strip(), "%Y-%m-%d").date()
+    except Exception:
+        return date.today()
+
+def parse_time_safe(time_str):
+    s = str(time_str).strip()
+    for fmt in ("%I:%M %p", "%H:%M", "%I:%M%p"):
+        try:
+            return datetime.strptime(s, fmt).time()
+        except Exception:
+            continue
+    return time(8, 30)
+
 def load_golf_data(sheet_url):
     client, err = get_gspread_client()
     if err:
@@ -66,7 +81,7 @@ def load_golf_data(sheet_url):
     sid = extract_sheet_id(sheet_url)
     try:
         spreadsheet = client.open_by_key(sid)
-        
+
         # Load Tee_Times
         ws_tee = spreadsheet.worksheet("Tee_Times")
         tee_records = ws_tee.get_all_records()
@@ -104,6 +119,44 @@ def append_tee_time_to_sheet(sheet_url, new_row_list):
     except Exception as e:
         return False, f"Error saving tee time: {e}"
 
+def update_tee_details_in_sheet(sheet_url, tee_id, new_course, new_date_str, new_time_str):
+    client, err = get_gspread_client()
+    if err:
+        return False, err
+    sid = extract_sheet_id(sheet_url)
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_tee = spreadsheet.worksheet("Tee_Times")
+        all_vals = ws_tee.get_all_values()
+        for r_idx, row in enumerate(all_vals[1:], start=2):
+            if row and str(row[0]).strip() == str(tee_id).strip():
+                ws_tee.update(
+                    f"B{r_idx}:D{r_idx}",
+                    [[new_course, new_date_str, new_time_str]],
+                    value_input_option="USER_ENTERED"
+                )
+                return True, "Tee time updated!"
+        return False, "Tee time row not found."
+    except Exception as e:
+        return False, f"Error updating tee time: {e}"
+
+def delete_tee_time_in_sheet(sheet_url, tee_id):
+    client, err = get_gspread_client()
+    if err:
+        return False, err
+    sid = extract_sheet_id(sheet_url)
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_tee = spreadsheet.worksheet("Tee_Times")
+        all_vals = ws_tee.get_all_values()
+        for r_idx, row in enumerate(all_vals[1:], start=2):
+            if row and str(row[0]).strip() == str(tee_id).strip():
+                ws_tee.delete_rows(r_idx)
+                return True, "Tee time removed."
+        return False, "Tee time row not found."
+    except Exception as e:
+        return False, f"Error deleting tee time: {e}"
+
 def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
     client, err = get_gspread_client()
     if err:
@@ -140,7 +193,7 @@ def build_player_options(roster_df):
             regulars.append(name)
     return ["-- Select Player --"] + regulars + spares + ["Other / Guest"]
 
-# --- UI HEADER & TOP BAR (Matches your Hockey App) ---
+# --- UI HEADER & TOP BAR ---
 st.title("⛳ WSF Golf Day Registration")
 
 top_c1, top_c2 = st.columns(2)
@@ -166,7 +219,8 @@ with st.expander("➕ Post a Booked Tee Time (Captains)", expanded=False):
         with c2:
             t_date = st.date_input("Date")
         with c3:
-            t_time = st.time_input("Tee Time")
+            # step=300 gives a clean 5-minute dropdown time wheel
+            t_time = st.time_input("Tee Time", value=time(8, 30), step=300)
         with c4:
             booker_choice = st.selectbox("Your Name (Player 1)", options=player_options)
             custom_booker = st.text_input("If Guest, enter name:", placeholder="Guest Full Name")
@@ -203,7 +257,12 @@ st.subheader("🏌️ Available Foursomes")
 if tee_df.empty:
     st.info("No tee times posted yet. Expand the section above after booking with the course to add the first foursome!")
 else:
-    tee_df = tee_df.sort_values(by=["tee_date", "tee_time"]).reset_index(drop=True)
+    # Sort chronologically using parsed date and time
+    tee_df["_sort_dt"] = tee_df.apply(
+        lambda r: datetime.combine(parse_date_safe(r["tee_date"]), parse_time_safe(r["tee_time"])),
+        axis=1
+    )
+    tee_df = tee_df.sort_values(by="_sort_dt").drop(columns=["_sort_dt"]).reset_index(drop=True)
     cols = st.columns(2)
 
     for idx, row in tee_df.iterrows():
@@ -221,6 +280,51 @@ else:
                         st.error("FULL (4/4)")
                     else:
                         st.success(f"{open_spots} Open")
+
+                # Edit Date / Time / Course expander right inside the card
+                with st.expander("✏️ Edit Date, Time or Course", expanded=False):
+                    with st.form(f"edit_form_{row['id']}"):
+                        ec1, ec2, ec3 = st.columns([2, 1.5, 1.5])
+                        with ec1:
+                            edit_course = st.text_input("Course", value=str(row["course_name"]), key=f"ec_{row['id']}")
+                        with ec2:
+                            edit_date = st.date_input("Date", value=parse_date_safe(row["tee_date"]), key=f"ed_{row['id']}")
+                        with ec3:
+                            edit_time = st.time_input(
+                                "Time",
+                                value=parse_time_safe(row["tee_time"]),
+                                step=300,
+                                key=f"et_{row['id']}"
+                            )
+
+                        btn_c1, btn_c2 = st.columns(2)
+                        with btn_c1:
+                            save_edit = st.form_submit_button("💾 Save Changes", type="primary", use_container_width=True)
+                        with btn_c2:
+                            del_tee = st.form_submit_button("🗑️ Delete Tee Time", use_container_width=True)
+
+                        if save_edit:
+                            if not edit_course.strip():
+                                st.error("Course name cannot be empty.")
+                            else:
+                                ok, msg = update_tee_details_in_sheet(
+                                    DEFAULT_GOOGLE_SHEET_URL,
+                                    row["id"],
+                                    edit_course.strip(),
+                                    str(edit_date),
+                                    edit_time.strftime("%I:%M %p")
+                                )
+                                if ok:
+                                    st.rerun()
+                                else:
+                                    st.error(msg)
+
+                        if del_tee:
+                            ok, msg = delete_tee_time_in_sheet(DEFAULT_GOOGLE_SHEET_URL, row["id"])
+                            if ok:
+                                st.rerun()
+                            else:
+                                st.error(msg)
 
                 st.write(f"**1. (Booker):** {row['player1']}")
 
