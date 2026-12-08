@@ -693,7 +693,7 @@ else:
     past_df = tee_df.copy()
 
 # --- SECTION 2: ACTIVE FOURSOMES (TODAY & FUTURE DATES ONLY) ---
-st.markdown("### 🏌️ Upcoming & Today's Foursomes")
+st.markdown("### 🏌️ Upcoming Foursomes")
 
 if active_df.empty:
     st.info(
