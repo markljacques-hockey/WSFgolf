@@ -181,6 +181,8 @@ DEFAULT_GOOGLE_SHEET_URL = (
     "1R5Lj6JC90CJko_aI7hcB4FVwIXN2UjuocBkLZwJIJus/edit"
 )
 
+CLOSED_SLOT_MARKER = "---"
+
 if "open_edit_ids" not in st.session_state:
     st.session_state.open_edit_ids = set()
 if "open_roster_ids" not in st.session_state:
@@ -457,7 +459,7 @@ def append_tee_time_to_sheet(sheet_url, new_row_list):
 
 
 def update_tee_details_in_sheet(
-    sheet_url, tee_id, new_course, new_date_str, new_time_str
+    sheet_url, tee_id, new_course, new_date_str, new_time_str, new_total_spots=None
 ):
     client, err = get_gspread_client()
     if err:
@@ -474,6 +476,26 @@ def update_tee_details_in_sheet(
                     [[new_course, new_date_str, new_time_str]],
                     value_input_option="USER_ENTERED",
                 )
+                if new_total_spots in (2, 3, 4):
+                    # Ensure row has at least 8 columns (id..player4)
+                    padded = list(row) + [""] * max(0, 8 - len(row))
+                    p_slots = [str(padded[i]).strip() for i in range(4, 8)]
+                    for idx_slot in range(1, 4):  # player2, player3, player4
+                        slot_num = idx_slot + 1
+                        cur_val = p_slots[idx_slot]
+                        if slot_num > new_total_spots:
+                            # Close unused trailing spots unless a real player already joined
+                            if cur_val == "" or cur_val == CLOSED_SLOT_MARKER:
+                                p_slots[idx_slot] = CLOSED_SLOT_MARKER
+                        else:
+                            # Re-open previously closed spots if capacity increased
+                            if cur_val == CLOSED_SLOT_MARKER:
+                                p_slots[idx_slot] = ""
+                    ws_tee.update(
+                        f"E{r_idx}:H{r_idx}",
+                        [p_slots],
+                        value_input_option="USER_ENTERED",
+                    )
                 load_golf_data.clear()
                 return True, "Tee time updated!"
         return False, "Tee time row not found."
@@ -615,6 +637,14 @@ if st.session_state.add_form_open:
                 default_ampm="AM",
                 key_suffix="new",
             )
+            total_spots = st.segmented_control(
+                "Total Spots Booked (including you)",
+                options=[2, 3, 4],
+                default=4,
+                selection_mode="single",
+                key="new_total_spots",
+            )
+            total_spots = total_spots or 4
 
         if st.button(
             "Add Tee Time to Board",
@@ -641,15 +671,18 @@ if st.session_state.add_form_open:
                 ).dropna()
                 new_id = int(existing_ids.max()) + 1 if not existing_ids.empty else 1
                 created_ts = datetime.now(timezone.utc).isoformat()
+                p2_val = "" if total_spots >= 2 else CLOSED_SLOT_MARKER
+                p3_val = "" if total_spots >= 3 else CLOSED_SLOT_MARKER
+                p4_val = "" if total_spots >= 4 else CLOSED_SLOT_MARKER
                 new_row = [
                     new_id,
                     final_course,
                     str(t_date),
                     formatted_new_time,
                     final_booker,
-                    "",
-                    "",
-                    "",
+                    p2_val,
+                    p3_val,
+                    p4_val,
                     created_ts,
                     "",
                 ]
@@ -658,8 +691,10 @@ if st.session_state.add_form_open:
                 )
                 if ok:
                     st.session_state.add_form_open = False
+                    open_cnt = total_spots - 1
                     st.toast(
-                        f"Added {formatted_new_time} at {final_course}! "
+                        f"Added {formatted_new_time} at {final_course} "
+                        f"({total_spots} spots total, {open_cnt} open)! "
                         "Regulars will be emailed in 2 minutes.",
                         icon="⛳",
                     )
@@ -732,9 +767,13 @@ else:
                     str(row[f"player{i}"]).strip() for i in range(1, 5)
                 ]
                 open_spots = players.count("")
+                closed_spots = players.count(CLOSED_SLOT_MARKER)
+                total_group_spots = 4 - closed_spots
+                filled_spots = total_group_spots - open_spots
+                booker_name = players[0] if players[0] else "Unknown"
 
-                # Header row: Title + small inline pencil edit icon right beside it + status badge
-                h_title, h_pencil, h_status = st.columns([4.2, 0.9, 1.6])
+                # Header row: Title + small inline pencil edit icon right beside it + status badge with booker name
+                h_title, h_pencil, h_status = st.columns([3.8, 0.8, 2.1])
                 with h_title:
                     st.markdown(
                         f"### {row['tee_time']} — {row['course_name']}"
@@ -744,7 +783,7 @@ else:
                     if st.button(
                         "✏️",
                         key=f"inline_edit_{tid}",
-                        help="Edit Date, Time or Course",
+                        help="Edit Date, Time, Course or Spots",
                         use_container_width=True,
                     ):
                         if is_editing:
@@ -754,13 +793,18 @@ else:
                         st.rerun()
                 with h_status:
                     if open_spots == 0:
-                        st.error("FULL (4/4)")
+                        st.error(
+                            f"FULL ({filled_spots}/{total_group_spots}) • Booked by {booker_name}"
+                        )
                     else:
-                        st.success(f"{open_spots} Open")
+                        st.success(
+                            f"{open_spots} Open • Booked by {booker_name}"
+                        )
 
                 # Inline Edit Panel (opens directly when the pencil icon is tapped)
                 if is_editing:
                     cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
+                    cur_total_spots = max(2, min(4, total_group_spots))
                     with st.container(border=True):
                         edit_course = render_course_picker(
                             current_course=str(row["course_name"]),
@@ -777,6 +821,14 @@ else:
                             default_ampm=cur_ampm,
                             key_suffix=f"edit_{tid}",
                         )
+                        edit_total_spots = st.segmented_control(
+                            "Total Spots Booked (including booker)",
+                            options=[2, 3, 4],
+                            default=cur_total_spots,
+                            selection_mode="single",
+                            key=f"edit_spots_{tid}",
+                        )
+                        edit_total_spots = edit_total_spots or cur_total_spots
 
                         btn_c1, btn_c2 = st.columns(2)
                         with btn_c1:
@@ -805,6 +857,7 @@ else:
                                     edit_course,
                                     str(edit_date),
                                     formatted_edit_time,
+                                    new_total_spots=edit_total_spots,
                                 )
                                 if ok:
                                     st.session_state.open_edit_ids.discard(tid)
@@ -830,10 +883,10 @@ else:
                 if is_roster_open:
                     roster_btn_lbl = "▲ Hide Players & Options"
                 elif open_spots == 0:
-                    roster_btn_lbl = "👥 View Foursome (Full)"
+                    roster_btn_lbl = f"👥 View Group ({filled_spots}/{total_group_spots} Full)"
                 else:
                     spot_word = "Spot" if open_spots == 1 else "Spots"
-                    roster_btn_lbl = f"🏌️ Join Foursome ({open_spots} {spot_word} Free)"
+                    roster_btn_lbl = f"🏌️ Join Group ({open_spots} {spot_word} Free)"
 
                 if st.button(
                     roster_btn_lbl,
@@ -854,7 +907,9 @@ else:
                         col_name = f"player{slot_num}"
                         p_name = str(row[col_name]).strip()
 
-                        if p_name:
+                        if p_name == CLOSED_SLOT_MARKER:
+                            continue
+                        elif p_name:
                             st.write(f"**{slot_num}.** {p_name}")
                         else:
                             slot_placeholder = f"-- Select Player {slot_num} --"
@@ -925,6 +980,7 @@ if not past_df.empty:
                 str(prow[f"player{i}"]).strip()
                 for i in range(1, 5)
                 if str(prow[f"player{i}"]).strip()
+                not in ("", CLOSED_SLOT_MARKER)
             ]
             st.write(
                 f"**{prow['tee_date']} — {prow['tee_time']} @ "
