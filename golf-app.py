@@ -269,8 +269,17 @@ def parse_date_safe(date_str):
 
 
 def parse_time_safe(time_str):
-    s = str(time_str).strip()
-    for fmt in ("%I:%M %p", "%H:%M", "%I:%M%p"):
+    s = str(time_str).strip().upper()
+    s = re.sub(r"\s+", " ", s)
+    for fmt in (
+        "%I:%M %p",
+        "%I:%M%p",
+        "%I:%M:%S %p",
+        "%H:%M",
+        "%H:%M:%S",
+        "%I %p",
+        "%I%p",
+    ):
         try:
             return datetime.strptime(s, fmt).time()
         except Exception:
@@ -661,22 +670,22 @@ if st.session_state.add_form_open:
 # --- SPLIT ACTIVE (TODAY & UPCOMING) VS PAST TEE TIMES ---
 if not tee_df.empty:
     tee_df["_parsed_date"] = tee_df["tee_date"].apply(parse_date_safe)
+    tee_df["_parsed_time"] = tee_df["tee_time"].apply(parse_time_safe)
     tee_df["_sort_dt"] = tee_df.apply(
-        lambda r: datetime.combine(
-            r["_parsed_date"], parse_time_safe(r["tee_time"])
-        ),
+        lambda r: datetime.combine(r["_parsed_date"], r["_parsed_time"]),
         axis=1,
     )
+    tee_df["_num_id"] = pd.to_numeric(tee_df["id"], errors="coerce").fillna(0)
     active_df = (
         tee_df[tee_df["_parsed_date"] >= today_date]
-        .sort_values(by="_sort_dt")
-        .drop(columns=["_parsed_date", "_sort_dt"])
+        .sort_values(by=["_sort_dt", "_num_id"], ascending=[True, True])
+        .drop(columns=["_parsed_date", "_parsed_time", "_sort_dt", "_num_id"])
         .reset_index(drop=True)
     )
     past_df = (
         tee_df[tee_df["_parsed_date"] < today_date]
-        .sort_values(by="_sort_dt", ascending=False)
-        .drop(columns=["_parsed_date", "_sort_dt"])
+        .sort_values(by=["_sort_dt", "_num_id"], ascending=[False, False])
+        .drop(columns=["_parsed_date", "_parsed_time", "_sort_dt", "_num_id"])
         .reset_index(drop=True)
     )
 else:
@@ -692,9 +701,9 @@ if active_df.empty:
         "above after booking with the course to add one!"
     )
 else:
-    cols = st.columns(2)
-
     for idx, row in active_df.iterrows():
+        if idx % 2 == 0:
+            cols = st.columns(2)
         tid = str(row["id"]).strip()
         try:
             color_idx = (int(float(tid)) - 1) % len(CARD_PALETTE)
