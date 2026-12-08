@@ -176,6 +176,21 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
+/* Keep Hour | Minute | AM/PM dropdowns side-by-side on one line on mobile & desktop */
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-hour_"]):not(:has(div[data-testid="stHorizontalBlock"])) {{
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    gap: 6px !important;
+    margin-bottom: 10px !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-hour_"]):not(:has(div[data-testid="stHorizontalBlock"])) > div[data-testid="stColumn"] {{
+    flex: 1 1 0% !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+}}
+
 /* Match ONLY the innermost player + Drop row (never an outer block containing nested horizontal blocks) */
 div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]):not(:has(div[data-testid="stHorizontalBlock"])) {{
     display: flex !important;
@@ -266,11 +281,9 @@ COURSE_OPTIONS = (
     + LOCAL_COURSES
 )
 
-TWELVE_HOUR_SLOTS = [
-    f"{h}:{m:02d}"
-    for h in [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    for m in range(0, 60, 5)
-]
+HOUR_OPTIONS = [str(h) for h in [5, 6, 7, 8, 9, 10, 11, 12, 1, 2, 3, 4]]
+MINUTE_OPTIONS = [f"{m:02d}" for m in range(0, 60)]
+AMPM_OPTIONS = ["AM", "PM"]
 
 
 def local_today():
@@ -344,49 +357,55 @@ def split_12h_ampm(time_str):
     h12 = t_obj.hour % 12
     if h12 == 0:
         h12 = 12
-    m_snap = (t_obj.minute // 5) * 5
-    slot = f"{h12}:{m_snap:02d}"
-    if slot not in TWELVE_HOUR_SLOTS:
-        slot = "8:30"
-    return slot, ampm
+    return str(h12), f"{t_obj.minute:02d}", ampm
 
 
-def format_12h_ampm(slot_str, ampm_str):
-    if ampm_str in ("AM", "PM"):
-        ampm = ampm_str
-    else:
-        ampm = "AM"
-    dt = datetime.strptime(f"{slot_str} {ampm}", "%I:%M %p")
-    return dt.strftime("%I:%M %p")
+def format_12h_ampm(hour_str, min_str, ampm_str):
+    ampm = ampm_str if ampm_str in ("AM", "PM") else "AM"
+    dt = datetime.strptime(f"{hour_str}:{min_str} {ampm}", "%I:%M %p")
+    return dt.strftime("%I:%M %p").lstrip("0")
 
 
 def render_time_ampm_picker(
     label_prefix,
-    default_slot="8:30",
+    default_hour="8",
+    default_min="30",
     default_ampm="AM",
     key_suffix="",
 ):
-    t_col, ap_col = st.columns([1.3, 1])
-    with t_col:
-        if default_slot in TWELVE_HOUR_SLOTS:
-            idx = TWELVE_HOUR_SLOTS.index(default_slot)
-        else:
-            idx = TWELVE_HOUR_SLOTS.index("8:30")
-        chosen_slot = st.selectbox(
-            f"{label_prefix} Time",
-            options=TWELVE_HOUR_SLOTS,
-            index=idx,
-            key=f"slot_{key_suffix}",
+    st.markdown(
+        f'<div style="font-size:1.05rem; font-weight:600; margin-bottom:4px;">{label_prefix} Time</div>',
+        unsafe_allow_html=True,
+    )
+    h_col, m_col, ap_col = st.columns([1, 1, 1])
+    with h_col:
+        h_idx = HOUR_OPTIONS.index(str(default_hour)) if str(default_hour) in HOUR_OPTIONS else HOUR_OPTIONS.index("8")
+        chosen_h = st.selectbox(
+            "Hour",
+            options=HOUR_OPTIONS,
+            index=h_idx,
+            key=f"hour_{key_suffix}",
+            label_visibility="collapsed",
+        )
+    with m_col:
+        m_idx = MINUTE_OPTIONS.index(str(default_min)) if str(default_min) in MINUTE_OPTIONS else MINUTE_OPTIONS.index("30")
+        chosen_m = st.selectbox(
+            "Minute",
+            options=MINUTE_OPTIONS,
+            index=m_idx,
+            key=f"min_{key_suffix}",
+            label_visibility="collapsed",
         )
     with ap_col:
-        chosen_ampm = st.segmented_control(
+        ap_idx = AMPM_OPTIONS.index(default_ampm) if default_ampm in AMPM_OPTIONS else 0
+        chosen_ap = st.selectbox(
             "AM / PM",
-            options=["AM", "PM"],
-            default=default_ampm,
-            selection_mode="single",
+            options=AMPM_OPTIONS,
+            index=ap_idx,
             key=f"ampm_{key_suffix}",
+            label_visibility="collapsed",
         )
-    return format_12h_ampm(chosen_slot, chosen_ampm or default_ampm)
+    return format_12h_ampm(chosen_h, chosen_m, chosen_ap)
 
 
 def render_course_picker(current_course="", key_suffix=""):
@@ -426,7 +445,7 @@ def render_course_picker(current_course="", key_suffix=""):
 
 
 def ensure_sheet_tracking_columns(spreadsheet):
-    """Automatically adds 'email' to Roster and 'created_at'/'notified' to Tee_Times if missing."""
+    """Automatically adds 'email' to Roster and 'created_at'/'notified'/'dropped_log' to Tee_Times if missing."""
     try:
         ws_ros = spreadsheet.worksheet("Roster")
         ros_headers = [h.strip().lower() for h in ws_ros.row_values(1)]
@@ -444,6 +463,9 @@ def ensure_sheet_tracking_columns(spreadsheet):
                 tee_headers.append("created_at")
             if "notified" not in tee_headers:
                 ws_tee.update_cell(1, len(tee_headers) + 1, "notified")
+                tee_headers.append("notified")
+            if "dropped_log" not in tee_headers:
+                ws_tee.update_cell(1, len(tee_headers) + 1, "dropped_log")
     except Exception:
         pass
 
@@ -463,7 +485,7 @@ def load_golf_data(sheet_url):
         tee_cols = [
             "id", "course_name", "tee_date", "tee_time",
             "player1", "player2", "player3", "player4",
-            "created_at", "notified",
+            "created_at", "notified", "dropped_log",
         ]
         if tee_records:
             tee_df = pd.DataFrame(tee_records)
@@ -616,7 +638,7 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
 
 
 def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
-    """Clears a player's spot in the sheet so the slot opens up for a replacement."""
+    """Clears a player's spot and logs their name in dropped_log so Apps Script emails them."""
     client, err = get_gspread_client()
     if err:
         return False, err
@@ -625,11 +647,32 @@ def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
     col_idx = col_map[col_name]
     try:
         spreadsheet = client.open_by_key(sid)
+        ensure_sheet_tracking_columns(spreadsheet)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         all_vals = ws_tee.get_all_values()
+        headers = [h.strip().lower() for h in all_vals[0]] if all_vals else []
+        idx_dropped = headers.index("dropped_log") if "dropped_log" in headers else -1
+
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
+                dropped_player = (
+                    row[col_idx - 1].strip() if len(row) >= col_idx else ""
+                )
                 ws_tee.update_cell(r_idx, col_idx, "")
+                if (
+                    idx_dropped != -1
+                    and dropped_player
+                    and dropped_player != CLOSED_SLOT_MARKER
+                ):
+                    existing_log = (
+                        row[idx_dropped].strip() if len(row) > idx_dropped else ""
+                    )
+                    updated_log = (
+                        f"{existing_log}|{dropped_player}"
+                        if existing_log
+                        else dropped_player
+                    )
+                    ws_tee.update_cell(r_idx, idx_dropped + 1, updated_log)
                 load_golf_data.clear()
                 return True, "Spot opened up!"
         return False, "Tee time row not found."
@@ -719,7 +762,8 @@ if st.session_state.add_form_open:
             t_date = st.date_input("Date", value=today_date, key="new_tee_date")
             formatted_new_time = render_time_ampm_picker(
                 label_prefix="Tee",
-                default_slot="8:30",
+                default_hour="8",
+                default_min="30",
                 default_ampm="AM",
                 key_suffix="new",
             )
@@ -770,6 +814,7 @@ if st.session_state.add_form_open:
                     p3_val,
                     p4_val,
                     created_ts,
+                    "",
                     "",
                 ]
                 ok, msg = append_tee_time_to_sheet(
@@ -889,7 +934,7 @@ else:
 
                 # Inline Edit Panel (opens directly when the pencil icon is tapped)
                 if is_editing:
-                    cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
+                    cur_h, cur_m, cur_ampm = split_12h_ampm(row["tee_time"])
                     cur_total_spots = max(2, min(4, total_group_spots))
                     with st.container(border=True):
                         edit_course = render_course_picker(
@@ -903,7 +948,8 @@ else:
                         )
                         formatted_edit_time = render_time_ampm_picker(
                             label_prefix="Tee",
-                            default_slot=cur_slot,
+                            default_hour=cur_h,
+                            default_min=cur_m,
                             default_ampm=cur_ampm,
                             key_suffix=f"edit_{tid}",
                         )
