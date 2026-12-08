@@ -176,31 +176,25 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
-/* Force player name + Drop button to stay side-by-side on one line on iPhone */
-div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) {{
+/* Clean inline player + compact Drop button row on iPhone & Desktop */
+.player-slot-label {{
+    font-size: 1.08rem;
+    line-height: 1.3;
+    padding: 6px 0;
+    margin: 0;
+    word-break: break-word;
+}}
+div[class*="st-key-drop_"] {{
     display: flex !important;
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    align-items: center !important;
-    gap: 8px !important;
-    margin-bottom: 6px !important;
+    justify-content: flex-end !important;
 }}
-div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
-    flex: 1 1 auto !important;
-    min-width: 0 !important;
-}}
-div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 86px !important;
-}}
-
-/* Compact Drop / Remove player button */
 div[class*="st-key-drop_"] button {{
     min-height: 36px !important;
     height: 36px !important;
+    width: auto !important;
+    min-width: 78px !important;
     padding: 2px 10px !important;
-    font-size: 0.92rem !important;
+    font-size: 0.90rem !important;
     border-radius: 10px !important;
     white-space: nowrap !important;
 }}
@@ -961,15 +955,17 @@ else:
                         if p_name == CLOSED_SLOT_MARKER:
                             continue
                         elif p_name:
-                            p_col, drop_col = st.columns([3.3, 1])
+                            p_col, drop_col = st.columns([3, 1], vertical_alignment="center")
                             with p_col:
-                                st.write(f"**{slot_num}.{role_tag}** {p_name}")
+                                st.markdown(
+                                    f'<div class="player-slot-label"><strong>{slot_num}.{role_tag}</strong> {p_name}</div>',
+                                    unsafe_allow_html=True,
+                                )
                             with drop_col:
                                 if st.button(
                                     "✖ Drop",
                                     key=f"drop_{tid}_{slot_num}",
                                     help=f"Remove {p_name} to open this spot",
-                                    use_container_width=True,
                                 ):
                                     ok, msg = drop_player_from_spot_in_sheet(
                                         DEFAULT_GOOGLE_SHEET_URL,
