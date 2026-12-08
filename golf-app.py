@@ -156,20 +156,33 @@ div[class*="st-key-inline_edit_"] button {{
     font-size: 1.05rem !important;
 }}
 
-/* Bright Yellow Join button once a player selects their name */
-div[data-testid="stColumn"]:has(.join-ready-hook) button {{
+/* Bright Yellow Join button ONLY for the specific slot whose dropdown has a player selected */
+div[class*="st-key-btn_"]:has(.join-ready-hook) button,
+div.element-container:has(.join-ready-hook) + div.element-container button {{
     background-color: #facc15 !important;
     border: 3px solid #ca8a04 !important;
     box-shadow: 0 0 12px rgba(250, 204, 21, 0.75) !important;
 }}
-div[data-testid="stColumn"]:has(.join-ready-hook) button p,
-div[data-testid="stColumn"]:has(.join-ready-hook) button span {{
+div[class*="st-key-btn_"]:has(.join-ready-hook) button p,
+div[class*="st-key-btn_"]:has(.join-ready-hook) button span,
+div.element-container:has(.join-ready-hook) + div.element-container button p,
+div.element-container:has(.join-ready-hook) + div.element-container button span {{
     color: #111827 !important;
     font-weight: 900 !important;
     font-size: 1.12rem !important;
 }}
-div[data-testid="stColumn"]:has(.join-ready-hook) button:hover {{
+div[class*="st-key-btn_"]:has(.join-ready-hook) button:hover,
+div.element-container:has(.join-ready-hook) + div.element-container button:hover {{
     background-color: #eab308 !important;
+}}
+
+/* Compact Drop / Remove player button */
+div[class*="st-key-drop_"] button {{
+    min-height: 38px !important;
+    height: 38px !important;
+    padding: 2px 8px !important;
+    font-size: 0.92rem !important;
+    border-radius: 10px !important;
 }}
 
 {palette_css}
@@ -477,18 +490,15 @@ def update_tee_details_in_sheet(
                     value_input_option="USER_ENTERED",
                 )
                 if new_total_spots in (2, 3, 4):
-                    # Ensure row has at least 8 columns (id..player4)
                     padded = list(row) + [""] * max(0, 8 - len(row))
                     p_slots = [str(padded[i]).strip() for i in range(4, 8)]
-                    for idx_slot in range(1, 4):  # player2, player3, player4
+                    for idx_slot in range(1, 4):
                         slot_num = idx_slot + 1
                         cur_val = p_slots[idx_slot]
                         if slot_num > new_total_spots:
-                            # Close unused trailing spots unless a real player already joined
                             if cur_val == "" or cur_val == CLOSED_SLOT_MARKER:
                                 p_slots[idx_slot] = CLOSED_SLOT_MARKER
                         else:
-                            # Re-open previously closed spots if capacity increased
                             if cur_val == CLOSED_SLOT_MARKER:
                                 p_slots[idx_slot] = ""
                     ws_tee.update(
@@ -546,6 +556,28 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
                 else:
                     load_golf_data.clear()
                     return False, "Someone just claimed that spot!"
+        return False, "Tee time row not found."
+    except Exception as e:
+        return False, f"Error updating sheet: {e}"
+
+
+def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
+    """Clears a player's spot in the sheet so the slot opens up for a replacement."""
+    client, err = get_gspread_client()
+    if err:
+        return False, err
+    sid = extract_sheet_id(sheet_url)
+    col_map = {"player1": 5, "player2": 6, "player3": 7, "player4": 8}
+    col_idx = col_map[col_name]
+    try:
+        spreadsheet = client.open_by_key(sid)
+        ws_tee = spreadsheet.worksheet("Tee_Times")
+        all_vals = ws_tee.get_all_values()
+        for r_idx, row in enumerate(all_vals[1:], start=2):
+            if row and str(row[0]).strip() == str(tee_id).strip():
+                ws_tee.update_cell(r_idx, col_idx, "")
+                load_golf_data.clear()
+                return True, "Spot opened up!"
         return False, "Tee time row not found."
     except Exception as e:
         return False, f"Error updating sheet: {e}"
@@ -638,7 +670,7 @@ if st.session_state.add_form_open:
                 key_suffix="new",
             )
             total_spots = st.segmented_control(
-                "Total Spots Booked (including you)",
+                "# of Tee Times Booked",
                 options=[2, 3, 4],
                 default=4,
                 selection_mode="single",
@@ -770,7 +802,7 @@ else:
                 closed_spots = players.count(CLOSED_SLOT_MARKER)
                 total_group_spots = 4 - closed_spots
                 filled_spots = total_group_spots - open_spots
-                booker_name = players[0] if players[0] else "Unknown"
+                booker_name = players[0] if players[0] else "Open"
 
                 # Header row: Title + small inline pencil edit icon right beside it + status badge with booker name
                 h_title, h_pencil, h_status = st.columns([3.8, 0.8, 2.1])
@@ -822,7 +854,7 @@ else:
                             key_suffix=f"edit_{tid}",
                         )
                         edit_total_spots = st.segmented_control(
-                            "Total Spots Booked (including booker)",
+                            "# of Tee Times Booked",
                             options=[2, 3, 4],
                             default=cur_total_spots,
                             selection_mode="single",
@@ -883,10 +915,10 @@ else:
                 if is_roster_open:
                     roster_btn_lbl = "▲ Hide Players & Options"
                 elif open_spots == 0:
-                    roster_btn_lbl = f"👥 View Group ({filled_spots}/{total_group_spots} Full)"
+                    roster_btn_lbl = f"👥 View / Edit Group ({filled_spots}/{total_group_spots} Full)"
                 else:
                     spot_word = "Spot" if open_spots == 1 else "Spots"
-                    roster_btn_lbl = f"🏌️ Join Group ({open_spots} {spot_word} Free)"
+                    roster_btn_lbl = f"🏌️ Join / Edit Group ({open_spots} {spot_word} Free)"
 
                 if st.button(
                     roster_btn_lbl,
@@ -901,16 +933,37 @@ else:
                     st.rerun()
 
                 if is_roster_open:
-                    st.write(f"**1. (Booker):** {row['player1']}")
-
-                    for slot_num in [2, 3, 4]:
+                    for slot_num in [1, 2, 3, 4]:
                         col_name = f"player{slot_num}"
                         p_name = str(row[col_name]).strip()
+                        role_tag = " (Booker)" if slot_num == 1 else ""
 
                         if p_name == CLOSED_SLOT_MARKER:
                             continue
                         elif p_name:
-                            st.write(f"**{slot_num}.** {p_name}")
+                            p_col, drop_col = st.columns([3.3, 1])
+                            with p_col:
+                                st.write(f"**{slot_num}.{role_tag}** {p_name}")
+                            with drop_col:
+                                if st.button(
+                                    "✖ Drop",
+                                    key=f"drop_{tid}_{slot_num}",
+                                    help=f"Remove {p_name} to open this spot",
+                                    use_container_width=True,
+                                ):
+                                    ok, msg = drop_player_from_spot_in_sheet(
+                                        DEFAULT_GOOGLE_SHEET_URL,
+                                        tid,
+                                        col_name,
+                                    )
+                                    if ok:
+                                        st.toast(
+                                            f"Removed {p_name}. Spot {slot_num} is now open!",
+                                            icon="🔄",
+                                        )
+                                        st.rerun()
+                                    else:
+                                        st.error(msg)
                         else:
                             slot_placeholder = f"-- Select Player {slot_num} --"
                             slot_options = build_player_options(
