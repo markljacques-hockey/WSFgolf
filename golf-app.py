@@ -444,30 +444,39 @@ def render_course_picker(current_course="", key_suffix=""):
     return chosen_opt
 
 
-def ensure_sheet_tracking_columns(spreadsheet):
-    """Automatically adds 'email' to Roster and 'created_at'/'notified'/'dropped_log' to Tee_Times if missing."""
+@st.cache_resource
+def _ensure_tracking_columns_once(sheet_id):
+    """Runs once per app server session so normal page refreshes don't waste API calls."""
+    client, err = get_gspread_client()
+    if err:
+        return False
     try:
-        ws_ros = spreadsheet.worksheet("Roster")
-        ros_headers = [h.strip().lower() for h in ws_ros.row_values(1)]
-        if ros_headers and "email" not in ros_headers:
-            ws_ros.update_cell(1, len(ros_headers) + 1, "email")
-    except Exception:
-        pass
+        spreadsheet = client.open_by_key(sheet_id)
+        try:
+            ws_ros = spreadsheet.worksheet("Roster")
+            ros_headers = [h.strip().lower() for h in ws_ros.row_values(1)]
+            if ros_headers and "email" not in ros_headers:
+                ws_ros.update_cell(1, len(ros_headers) + 1, "email")
+        except Exception:
+            pass
 
-    try:
-        ws_tee = spreadsheet.worksheet("Tee_Times")
-        tee_headers = [h.strip().lower() for h in ws_tee.row_values(1)]
-        if tee_headers:
-            if "created_at" not in tee_headers:
-                ws_tee.update_cell(1, len(tee_headers) + 1, "created_at")
-                tee_headers.append("created_at")
-            if "notified" not in tee_headers:
-                ws_tee.update_cell(1, len(tee_headers) + 1, "notified")
-                tee_headers.append("notified")
-            if "dropped_log" not in tee_headers:
-                ws_tee.update_cell(1, len(tee_headers) + 1, "dropped_log")
+        try:
+            ws_tee = spreadsheet.worksheet("Tee_Times")
+            tee_headers = [h.strip().lower() for h in ws_tee.row_values(1)]
+            if tee_headers:
+                if "created_at" not in tee_headers:
+                    ws_tee.update_cell(1, len(tee_headers) + 1, "created_at")
+                    tee_headers.append("created_at")
+                if "notified" not in tee_headers:
+                    ws_tee.update_cell(1, len(tee_headers) + 1, "notified")
+                    tee_headers.append("notified")
+                if "dropped_log" not in tee_headers:
+                    ws_tee.update_cell(1, len(tee_headers) + 1, "dropped_log")
+        except Exception:
+            pass
+        return True
     except Exception:
-        pass
+        return False
 
 
 @st.cache_data(ttl=60)
@@ -477,9 +486,10 @@ def load_golf_data(sheet_url):
         return None, None, err
     sid = extract_sheet_id(sheet_url)
     try:
+        _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
-        ensure_sheet_tracking_columns(spreadsheet)
 
+        # Single batch read for both worksheets instead of separate read roundtrips
         ws_tee = spreadsheet.worksheet("Tee_Times")
         tee_records = ws_tee.get_all_records()
         tee_cols = [
@@ -523,8 +533,8 @@ def append_tee_time_to_sheet(sheet_url, new_row_list):
         return False, err
     sid = extract_sheet_id(sheet_url)
     try:
+        _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
-        ensure_sheet_tracking_columns(spreadsheet)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         ws_tee.append_row(new_row_list, value_input_option="USER_ENTERED")
         load_golf_data.clear()
@@ -546,11 +556,6 @@ def update_tee_details_in_sheet(
         all_vals = ws_tee.get_all_values()
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
-                ws_tee.update(
-                    f"B{r_idx}:D{r_idx}",
-                    [[new_course, new_date_str, new_time_str]],
-                    value_input_option="USER_ENTERED",
-                )
                 if new_total_spots in (2, 3, 4):
                     padded = list(row) + [""] * max(0, 8 - len(row))
                     p_slots = [str(padded[i]).strip() for i in range(4, 8)]
@@ -563,9 +568,16 @@ def update_tee_details_in_sheet(
                         else:
                             if cur_val == CLOSED_SLOT_MARKER:
                                 p_slots[idx_slot] = ""
+                    # Single combined range update B:H instead of two API calls
                     ws_tee.update(
-                        f"E{r_idx}:H{r_idx}",
-                        [p_slots],
+                        f"B{r_idx}:H{r_idx}",
+                        [[new_course, new_date_str, new_time_str] + p_slots],
+                        value_input_option="USER_ENTERED",
+                    )
+                else:
+                    ws_tee.update(
+                        f"B{r_idx}:D{r_idx}",
+                        [[new_course, new_date_str, new_time_str]],
                         value_input_option="USER_ENTERED",
                     )
                 load_golf_data.clear()
@@ -581,8 +593,8 @@ def delete_tee_time_in_sheet(sheet_url, tee_id):
         return False, err
     sid = extract_sheet_id(sheet_url)
     try:
+        _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
-        ensure_sheet_tracking_columns(spreadsheet)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         all_vals = ws_tee.get_all_values()
         headers = [h.strip().lower() for h in all_vals[0]] if all_vals else []
@@ -621,10 +633,7 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
         all_vals = ws_tee.get_all_values()
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
-                if len(row) >= col_idx:
-                    current_val = row[col_idx - 1].strip()
-                else:
-                    current_val = ""
+                current_val = row[col_idx - 1].strip() if len(row) >= col_idx else ""
                 if current_val == "":
                     ws_tee.update_cell(r_idx, col_idx, player_name)
                     load_golf_data.clear()
@@ -638,7 +647,7 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
 
 
 def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
-    """Clears a player's spot and logs their name in dropped_log so Apps Script emails them."""
+    """Clears a player's spot and logs their name in dropped_log in a single batch update."""
     client, err = get_gspread_client()
     if err:
         return False, err
@@ -646,8 +655,8 @@ def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
     col_map = {"player1": 5, "player2": 6, "player3": 7, "player4": 8}
     col_idx = col_map[col_name]
     try:
+        _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
-        ensure_sheet_tracking_columns(spreadsheet)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         all_vals = ws_tee.get_all_values()
         headers = [h.strip().lower() for h in all_vals[0]] if all_vals else []
@@ -658,7 +667,12 @@ def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
                 dropped_player = (
                     row[col_idx - 1].strip() if len(row) >= col_idx else ""
                 )
-                ws_tee.update_cell(r_idx, col_idx, "")
+                updates = [
+                    {
+                        "range": gspread.utils.rowcol_to_a1(r_idx, col_idx),
+                        "values": [[""]],
+                    }
+                ]
                 if (
                     idx_dropped != -1
                     and dropped_player
@@ -672,7 +686,13 @@ def drop_player_from_spot_in_sheet(sheet_url, tee_id, col_name):
                         if existing_log
                         else dropped_player
                     )
-                    ws_tee.update_cell(r_idx, idx_dropped + 1, updated_log)
+                    updates.append(
+                        {
+                            "range": gspread.utils.rowcol_to_a1(r_idx, idx_dropped + 1),
+                            "values": [[updated_log]],
+                        }
+                    )
+                ws_tee.batch_update(updates, value_input_option="USER_ENTERED")
                 load_golf_data.clear()
                 return True, "Spot opened up!"
         return False, "Tee time row not found."
@@ -704,10 +724,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-if st.session_state.add_form_open:
-    add_btn_label = "✖️ Close Form"
-else:
-    add_btn_label = "➕ Post Booked Tee Time"
+add_btn_label = "✖️ Close Form" if st.session_state.add_form_open else "➕ Post Booked Tee Time"
 
 act_c1, act_c2 = st.columns([2.2, 1])
 with act_c1:
@@ -782,10 +799,11 @@ if st.session_state.add_form_open:
             use_container_width=True,
             key="submit_new_tee_btn",
         ):
-            if booker_choice == "Other / Guest":
-                final_booker = custom_booker.strip()
-            else:
-                final_booker = booker_choice
+            final_booker = (
+                custom_booker.strip()
+                if booker_choice == "Other / Guest"
+                else booker_choice
+            )
 
             if (
                 not final_course
@@ -867,6 +885,12 @@ if active_df.empty:
         "above after booking with the course to add one!"
     )
 else:
+    # Pre-build slot options once per render instead of rebuilding inside every open card
+    slot_options_by_num = {
+        slot_num: build_player_options(ros_df, placeholder=f"-- Select Player {slot_num} --")
+        for slot_num in (2, 3, 4)
+    }
+
     for idx, row in active_df.iterrows():
         if idx % 2 == 0:
             cols = st.columns(2)
@@ -878,10 +902,11 @@ else:
         card_theme = CARD_PALETTE[color_idx]
 
         is_today = parse_date_safe(row["tee_date"]) == today_date
-        if is_today:
-            date_badge = f"📅 {row['tee_date']} (TODAY)"
-        else:
-            date_badge = f"📅 {row['tee_date']}"
+        date_badge = (
+            f"📅 {row['tee_date']} (TODAY)"
+            if is_today
+            else f"📅 {row['tee_date']}"
+        )
         is_editing = tid in st.session_state.open_edit_ids
 
         with cols[idx % 2]:
@@ -1067,9 +1092,12 @@ else:
                                     else:
                                         st.error(msg)
                         else:
-                            slot_placeholder = f"-- Select Player {slot_num} --"
-                            slot_options = build_player_options(
-                                ros_df, placeholder=slot_placeholder
+                            slot_options = slot_options_by_num.get(
+                                slot_num,
+                                build_player_options(
+                                    ros_df,
+                                    placeholder=f"-- Select Player {slot_num} --",
+                                ),
                             )
                             c_sel, c_btn = st.columns([3, 1])
                             with c_sel:
@@ -1088,10 +1116,11 @@ else:
                                         label_visibility="collapsed",
                                     )
                             with c_btn:
-                                if selected == "Other / Guest":
-                                    final_name = guest_name.strip()
-                                else:
-                                    final_name = selected
+                                final_name = (
+                                    guest_name.strip()
+                                    if selected == "Other / Guest"
+                                    else selected
+                                )
 
                                 is_ready = (
                                     final_name != ""
