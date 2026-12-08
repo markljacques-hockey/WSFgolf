@@ -176,44 +176,48 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
-/* Keep ONLY the inner player + Drop row side-by-side on iPhone without affecting outer card columns */
-div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]),
-div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) {{
+/* Keep ONLY the exact 2-column player + Drop row side-by-side on iPhone (direct child > prevents matching outer card grid) */
+div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) {{
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
     justify-content: space-between !important;
     gap: 8px !important;
+    margin-bottom: 4px !important;
 }}
-div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1),
-div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
-    flex: 1 1 auto !important;
+div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
+    flex: 1 1 0% !important;
     width: auto !important;
     min-width: 0 !important;
+    max-width: none !important;
 }}
-div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2),
-div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
-    flex: 0 0 auto !important;
-    width: auto !important;
-    min-width: 82px !important;
+div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
+    flex: 0 0 84px !important;
+    width: 84px !important;
+    min-width: 84px !important;
+    max-width: 84px !important;
 }}
 .player-slot-label {{
     font-size: 1.08rem;
     line-height: 1.3;
     padding: 4px 0;
     margin: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }}
 div[class*="st-key-drop_"] {{
     display: flex !important;
     justify-content: flex-end !important;
+    width: 100% !important;
 }}
 div[class*="st-key-drop_"] button {{
     min-height: 36px !important;
     height: 36px !important;
-    width: auto !important;
-    min-width: 78px !important;
-    padding: 2px 10px !important;
+    width: 84px !important;
+    min-width: 84px !important;
+    padding: 2px 8px !important;
     font-size: 0.90rem !important;
     border-radius: 10px !important;
     white-space: nowrap !important;
