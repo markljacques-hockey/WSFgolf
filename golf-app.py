@@ -139,6 +139,8 @@ DEFAULT_GOOGLE_SHEET_URL = (
 
 if "open_edit_ids" not in st.session_state:
     st.session_state.open_edit_ids = set()
+if "open_roster_ids" not in st.session_state:
+    st.session_state.open_roster_ids = set()
 if "add_form_open" not in st.session_state:
     st.session_state.add_form_open = False
 
@@ -645,140 +647,165 @@ else:
                     else:
                         st.success(f"{open_spots} Open")
 
-                if is_editing:
-                    toggle_lbl = "▲ Close Edit"
+                is_roster_open = tid in st.session_state.open_roster_ids
+
+                if is_roster_open:
+                    roster_btn_lbl = "▲ Hide Players & Options"
+                elif open_spots == 0:
+                    roster_btn_lbl = "👥 View Foursome (Full)"
                 else:
-                    toggle_lbl = "✏️ Edit Date, Time or Course"
+                    spot_word = "Spot" if open_spots == 1 else "Spots"
+                    roster_btn_lbl = f"🏌️ Join Foursome ({open_spots} {spot_word} Free)"
 
                 if st.button(
-                    toggle_lbl,
-                    key=f"toggle_edit_{tid}",
+                    roster_btn_lbl,
+                    key=f"toggle_roster_{tid}",
+                    type="primary" if (open_spots > 0 and not is_roster_open) else "secondary",
                     use_container_width=True,
                 ):
-                    if is_editing:
+                    if is_roster_open:
+                        st.session_state.open_roster_ids.discard(tid)
                         st.session_state.open_edit_ids.discard(tid)
                     else:
-                        st.session_state.open_edit_ids.add(tid)
+                        st.session_state.open_roster_ids.add(tid)
                     st.rerun()
 
-                if is_editing:
-                    cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
-                    with st.container(border=True):
-                        with st.form(f"edit_form_{tid}"):
-                            edit_course = render_course_picker(
-                                current_course=str(row["course_name"]),
-                                key_suffix=f"edit_{tid}",
-                            )
-                            edit_date = st.date_input(
-                                "Date",
-                                value=parse_date_safe(row["tee_date"]),
-                                key=f"ed_{tid}",
-                            )
-                            formatted_edit_time = render_time_ampm_picker(
-                                label_prefix="Tee",
-                                default_slot=cur_slot,
-                                default_ampm=cur_ampm,
-                                key_suffix=f"edit_{tid}",
-                            )
+                if is_roster_open:
+                    st.write(f"**1. (Booker):** {row['player1']}")
 
-                            btn_c1, btn_c2 = st.columns(2)
-                            with btn_c1:
-                                save_edit = st.form_submit_button(
-                                    "💾 Save Changes",
-                                    type="primary",
-                                    use_container_width=True,
-                                )
-                            with btn_c2:
-                                del_tee = st.form_submit_button(
-                                    "🗑️ Delete Tee Time",
-                                    use_container_width=True,
-                                )
+                    for slot_num in [2, 3, 4]:
+                        col_name = f"player{slot_num}"
+                        p_name = str(row[col_name]).strip()
 
-                            if save_edit:
-                                if not edit_course:
-                                    st.error(
-                                        "Please select or enter a Golf Course."
+                        if p_name:
+                            st.write(f"**{slot_num}.** {p_name}")
+                        else:
+                            slot_placeholder = f"-- Select Player {slot_num} --"
+                            slot_options = build_player_options(
+                                ros_df, placeholder=slot_placeholder
+                            )
+                            c_sel, c_btn = st.columns([3, 1])
+                            with c_sel:
+                                selected = st.selectbox(
+                                    f"Spot {slot_num}",
+                                    options=slot_options,
+                                    key=f"sel_{tid}_{slot_num}",
+                                    label_visibility="collapsed",
+                                )
+                                guest_name = ""
+                                if selected == "Other / Guest":
+                                    guest_name = st.text_input(
+                                        "Guest Name",
+                                        key=f"guest_{tid}_{slot_num}",
+                                        placeholder="Enter guest name...",
+                                        label_visibility="collapsed",
                                     )
-                                else:
-                                    ok, msg = update_tee_details_in_sheet(
-                                        DEFAULT_GOOGLE_SHEET_URL,
-                                        tid,
-                                        edit_course,
-                                        str(edit_date),
-                                        formatted_edit_time,
+                            with c_btn:
+                                if st.button(
+                                    "Join",
+                                    key=f"btn_{tid}_{slot_num}",
+                                    use_container_width=True,
+                                ):
+                                    if selected == "Other / Guest":
+                                        final_name = guest_name.strip()
+                                    else:
+                                        final_name = selected
+
+                                    if final_name == "" or final_name.startswith("-- Select Player"):
+                                        st.toast("Select your name first!", icon="⚠️")
+                                    else:
+                                        ok, msg = claim_spot_in_sheet(
+                                            DEFAULT_GOOGLE_SHEET_URL,
+                                            tid,
+                                            col_name,
+                                            final_name,
+                                        )
+                                        if ok:
+                                            st.rerun()
+                                        else:
+                                            st.warning(msg)
+                                            st.rerun()
+
+                    if is_editing:
+                        toggle_lbl = "▲ Close Edit"
+                    else:
+                        toggle_lbl = "✏️ Edit Date, Time or Course"
+
+                    if st.button(
+                        toggle_lbl,
+                        key=f"toggle_edit_{tid}",
+                        use_container_width=True,
+                    ):
+                        if is_editing:
+                            st.session_state.open_edit_ids.discard(tid)
+                        else:
+                            st.session_state.open_edit_ids.add(tid)
+                        st.rerun()
+
+                    if is_editing:
+                        cur_slot, cur_ampm = split_12h_ampm(row["tee_time"])
+                        with st.container(border=True):
+                            with st.form(f"edit_form_{tid}"):
+                                edit_course = render_course_picker(
+                                    current_course=str(row["course_name"]),
+                                    key_suffix=f"edit_{tid}",
+                                )
+                                edit_date = st.date_input(
+                                    "Date",
+                                    value=parse_date_safe(row["tee_date"]),
+                                    key=f"ed_{tid}",
+                                )
+                                formatted_edit_time = render_time_ampm_picker(
+                                    label_prefix="Tee",
+                                    default_slot=cur_slot,
+                                    default_ampm=cur_ampm,
+                                    key_suffix=f"edit_{tid}",
+                                )
+
+                                btn_c1, btn_c2 = st.columns(2)
+                                with btn_c1:
+                                    save_edit = st.form_submit_button(
+                                        "💾 Save Changes",
+                                        type="primary",
+                                        use_container_width=True,
+                                    )
+                                with btn_c2:
+                                    del_tee = st.form_submit_button(
+                                        "🗑️ Delete Tee Time",
+                                        use_container_width=True,
+                                    )
+
+                                if save_edit:
+                                    if not edit_course:
+                                        st.error(
+                                            "Please select or enter a Golf Course."
+                                        )
+                                    else:
+                                        ok, msg = update_tee_details_in_sheet(
+                                            DEFAULT_GOOGLE_SHEET_URL,
+                                            tid,
+                                            edit_course,
+                                            str(edit_date),
+                                            formatted_edit_time,
+                                        )
+                                        if ok:
+                                            st.session_state.open_edit_ids.discard(tid)
+                                            st.toast("Tee time updated!", icon="✅")
+                                            st.rerun()
+                                        else:
+                                            st.error(msg)
+
+                                if del_tee:
+                                    ok, msg = delete_tee_time_in_sheet(
+                                        DEFAULT_GOOGLE_SHEET_URL, tid
                                     )
                                     if ok:
                                         st.session_state.open_edit_ids.discard(tid)
-                                        st.toast("Tee time updated!", icon="✅")
+                                        st.session_state.open_roster_ids.discard(tid)
+                                        st.toast("Tee time removed.", icon="🗑️")
                                         st.rerun()
                                     else:
                                         st.error(msg)
-
-                            if del_tee:
-                                ok, msg = delete_tee_time_in_sheet(
-                                    DEFAULT_GOOGLE_SHEET_URL, tid
-                                )
-                                if ok:
-                                    st.session_state.open_edit_ids.discard(tid)
-                                    st.toast("Tee time removed.", icon="🗑️")
-                                    st.rerun()
-                                else:
-                                    st.error(msg)
-
-                st.write(f"**1. (Booker):** {row['player1']}")
-
-                for slot_num in [2, 3, 4]:
-                    col_name = f"player{slot_num}"
-                    p_name = str(row[col_name]).strip()
-
-                    if p_name:
-                        st.write(f"**{slot_num}.** {p_name}")
-                    else:
-                        slot_placeholder = f"-- Select Player {slot_num} --"
-                        slot_options = build_player_options(
-                            ros_df, placeholder=slot_placeholder
-                        )
-                        c_sel, c_btn = st.columns([3, 1])
-                        with c_sel:
-                            selected = st.selectbox(
-                                f"Spot {slot_num}",
-                                options=slot_options,
-                                key=f"sel_{tid}_{slot_num}",
-                                label_visibility="collapsed",
-                            )
-                            guest_name = ""
-                            if selected == "Other / Guest":
-                                guest_name = st.text_input(
-                                    "Guest Name",
-                                    key=f"guest_{tid}_{slot_num}",
-                                    placeholder="Enter guest name...",
-                                    label_visibility="collapsed",
-                                )
-                        with c_btn:
-                            if st.button(
-                                "Join",
-                                key=f"btn_{tid}_{slot_num}",
-                                use_container_width=True,
-                            ):
-                                if selected == "Other / Guest":
-                                    final_name = guest_name.strip()
-                                else:
-                                    final_name = selected
-
-                                if final_name == "" or final_name.startswith("-- Select Player"):
-                                    st.toast("Select your name first!", icon="⚠️")
-                                else:
-                                    ok, msg = claim_spot_in_sheet(
-                                        DEFAULT_GOOGLE_SHEET_URL,
-                                        tid,
-                                        col_name,
-                                        final_name,
-                                    )
-                                    if ok:
-                                        st.rerun()
-                                    else:
-                                        st.warning(msg)
-                                        st.rerun()
 
 # --- OPTIONAL COLLAPSED HISTORY FOR PAST DATES ---
 if not past_df.empty:
