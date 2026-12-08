@@ -464,14 +464,10 @@ def _ensure_tracking_columns_once(sheet_id):
             ws_tee = spreadsheet.worksheet("Tee_Times")
             tee_headers = [h.strip().lower() for h in ws_tee.row_values(1)]
             if tee_headers:
-                if "created_at" not in tee_headers:
-                    ws_tee.update_cell(1, len(tee_headers) + 1, "created_at")
-                    tee_headers.append("created_at")
-                if "notified" not in tee_headers:
-                    ws_tee.update_cell(1, len(tee_headers) + 1, "notified")
-                    tee_headers.append("notified")
-                if "dropped_log" not in tee_headers:
-                    ws_tee.update_cell(1, len(tee_headers) + 1, "dropped_log")
+                for col_name in ("created_at", "notified", "dropped_log", "joined_log"):
+                    if col_name not in tee_headers:
+                        ws_tee.update_cell(1, len(tee_headers) + 1, col_name)
+                        tee_headers.append(col_name)
         except Exception:
             pass
         return True
@@ -489,13 +485,12 @@ def load_golf_data(sheet_url):
         _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
 
-        # Single batch read for both worksheets instead of separate read roundtrips
         ws_tee = spreadsheet.worksheet("Tee_Times")
         tee_records = ws_tee.get_all_records()
         tee_cols = [
             "id", "course_name", "tee_date", "tee_time",
             "player1", "player2", "player3", "player4",
-            "created_at", "notified", "dropped_log",
+            "created_at", "notified", "dropped_log", "joined_log",
         ]
         if tee_records:
             tee_df = pd.DataFrame(tee_records)
@@ -568,7 +563,6 @@ def update_tee_details_in_sheet(
                         else:
                             if cur_val == CLOSED_SLOT_MARKER:
                                 p_slots[idx_slot] = ""
-                    # Single combined range update B:H instead of two API calls
                     ws_tee.update(
                         f"B{r_idx}:H{r_idx}",
                         [[new_course, new_date_str, new_time_str] + p_slots],
@@ -621,6 +615,7 @@ def delete_tee_time_in_sheet(sheet_url, tee_id):
 
 
 def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
+    """Claims an open spot and logs the new player in joined_log so all scheduled players are notified."""
     client, err = get_gspread_client()
     if err:
         return False, err
@@ -628,14 +623,39 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
     col_map = {"player1": 5, "player2": 6, "player3": 7, "player4": 8}
     col_idx = col_map[col_name]
     try:
+        _ensure_tracking_columns_once(sid)
         spreadsheet = client.open_by_key(sid)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         all_vals = ws_tee.get_all_values()
+        headers = [h.strip().lower() for h in all_vals[0]] if all_vals else []
+        idx_joined = headers.index("joined_log") if "joined_log" in headers else -1
+
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
                 current_val = row[col_idx - 1].strip() if len(row) >= col_idx else ""
                 if current_val == "":
-                    ws_tee.update_cell(r_idx, col_idx, player_name)
+                    updates = [
+                        {
+                            "range": gspread.utils.rowcol_to_a1(r_idx, col_idx),
+                            "values": [[player_name]],
+                        }
+                    ]
+                    if idx_joined != -1 and player_name and player_name != CLOSED_SLOT_MARKER:
+                        existing_joined = (
+                            row[idx_joined].strip() if len(row) > idx_joined else ""
+                        )
+                        updated_joined = (
+                            f"{existing_joined}|{player_name}"
+                            if existing_joined
+                            else player_name
+                        )
+                        updates.append(
+                            {
+                                "range": gspread.utils.rowcol_to_a1(r_idx, idx_joined + 1),
+                                "values": [[updated_joined]],
+                            }
+                        )
+                    ws_tee.batch_update(updates, value_input_option="USER_ENTERED")
                     load_golf_data.clear()
                     return True, "Spot claimed!"
                 else:
@@ -834,6 +854,7 @@ if st.session_state.add_form_open:
                     created_ts,
                     "",
                     "",
+                    "",
                 ]
                 ok, msg = append_tee_time_to_sheet(
                     DEFAULT_GOOGLE_SHEET_URL, new_row
@@ -885,7 +906,6 @@ if active_df.empty:
         "above after booking with the course to add one!"
     )
 else:
-    # Pre-build slot options once per render instead of rebuilding inside every open card
     slot_options_by_num = {
         slot_num: build_player_options(ros_df, placeholder=f"-- Select Player {slot_num} --")
         for slot_num in (2, 3, 4)
