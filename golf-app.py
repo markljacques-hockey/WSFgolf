@@ -176,13 +176,33 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
-/* Clean inline player + compact Drop button row on iPhone & Desktop */
+/* Keep ONLY the inner player + Drop row side-by-side on iPhone without affecting outer card columns */
+div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]),
+div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) {{
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+    gap: 8px !important;
+}}
+div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1),
+div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
+    flex: 1 1 auto !important;
+    width: auto !important;
+    min-width: 0 !important;
+}}
+div[data-testid="stColumn"] div[data-testid="stVerticalBlockBorderWrapper"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2),
+div[data-testid="stColumn"] div[data-testid="stContainer"] div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 82px !important;
+}}
 .player-slot-label {{
     font-size: 1.08rem;
     line-height: 1.3;
-    padding: 6px 0;
+    padding: 4px 0;
     margin: 0;
-    word-break: break-word;
 }}
 div[class*="st-key-drop_"] {{
     display: flex !important;
