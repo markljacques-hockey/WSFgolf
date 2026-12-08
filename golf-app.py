@@ -176,49 +176,47 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
-/* Keep ONLY the exact 2-column player + Drop row side-by-side on iPhone (direct child > prevents matching outer card grid) */
-div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) {{
+/* Match ONLY the innermost player + Drop row (never an outer block containing nested horizontal blocks) */
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]):not(:has(div[data-testid="stHorizontalBlock"])) {{
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: nowrap !important;
     align-items: center !important;
     justify-content: space-between !important;
-    gap: 8px !important;
+    gap: 6px !important;
     margin-bottom: 4px !important;
 }}
-div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
-    flex: 1 1 0% !important;
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]):not(:has(div[data-testid="stHorizontalBlock"])) > div[data-testid="stColumn"]:nth-child(1) {{
+    flex: 1 1 auto !important;
     width: auto !important;
     min-width: 0 !important;
     max-width: none !important;
 }}
-div[data-testid="stHorizontalBlock"]:has(> div[data-testid="stColumn"] div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
-    flex: 0 0 84px !important;
-    width: 84px !important;
-    min-width: 84px !important;
-    max-width: 84px !important;
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]):not(:has(div[data-testid="stHorizontalBlock"])) > div[data-testid="stColumn"]:nth-child(2) {{
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 76px !important;
+    max-width: none !important;
 }}
 .player-slot-label {{
-    font-size: 1.08rem;
+    font-size: 1.04rem;
     line-height: 1.3;
     padding: 4px 0;
     margin: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    word-break: break-word;
 }}
 div[class*="st-key-drop_"] {{
     display: flex !important;
     justify-content: flex-end !important;
-    width: 100% !important;
+    width: auto !important;
 }}
 div[class*="st-key-drop_"] button {{
     min-height: 36px !important;
     height: 36px !important;
-    width: 84px !important;
-    min-width: 84px !important;
-    padding: 2px 8px !important;
-    font-size: 0.90rem !important;
+    width: auto !important;
+    min-width: 74px !important;
+    padding: 2px 10px !important;
+    font-size: 0.88rem !important;
     border-radius: 10px !important;
     white-space: nowrap !important;
 }}
@@ -475,6 +473,10 @@ def load_golf_data(sheet_url):
             if c not in tee_df.columns:
                 tee_df[c] = ""
         tee_df = tee_df.fillna("")
+        if not tee_df.empty:
+            tee_df = tee_df[
+                ~tee_df["notified"].astype(str).str.strip().str.upper().str.startswith("DELETED")
+            ].reset_index(drop=True)
 
         ws_ros = spreadsheet.worksheet("Roster")
         ros_records = ws_ros.get_all_records()
@@ -558,13 +560,27 @@ def delete_tee_time_in_sheet(sheet_url, tee_id):
     sid = extract_sheet_id(sheet_url)
     try:
         spreadsheet = client.open_by_key(sid)
+        ensure_sheet_tracking_columns(spreadsheet)
         ws_tee = spreadsheet.worksheet("Tee_Times")
         all_vals = ws_tee.get_all_values()
+        headers = [h.strip().lower() for h in all_vals[0]] if all_vals else []
+        idx_notified = headers.index("notified") if "notified" in headers else -1
+
         for r_idx, row in enumerate(all_vals[1:], start=2):
             if row and str(row[0]).strip() == str(tee_id).strip():
-                ws_tee.delete_rows(r_idx)
-                load_golf_data.clear()
-                return True, "Tee time removed."
+                notified_val = (
+                    row[idx_notified].strip().upper()
+                    if idx_notified != -1 and len(row) > idx_notified
+                    else ""
+                )
+                if idx_notified != -1 and notified_val.startswith("SENT"):
+                    ws_tee.update_cell(r_idx, idx_notified + 1, "DELETED")
+                    load_golf_data.clear()
+                    return True, "Tee time cancelled! Scheduled players will be emailed."
+                else:
+                    ws_tee.delete_rows(r_idx)
+                    load_golf_data.clear()
+                    return True, "Tee time removed."
         return False, "Tee time row not found."
     except Exception as e:
         return False, f"Error deleting tee time: {e}"
@@ -943,7 +959,7 @@ else:
                             if ok:
                                 st.session_state.open_edit_ids.discard(tid)
                                 st.session_state.open_roster_ids.discard(tid)
-                                st.toast("Tee time removed.", icon="🗑️")
+                                st.toast(msg, icon="🗑️")
                                 st.rerun()
                             else:
                                 st.error(msg)
@@ -974,15 +990,15 @@ else:
                     for slot_num in [1, 2, 3, 4]:
                         col_name = f"player{slot_num}"
                         p_name = str(row[col_name]).strip()
-                        role_tag = " (Booker)" if slot_num == 1 else ""
+                        role_suffix = " (Booker)" if slot_num == 1 else ""
 
                         if p_name == CLOSED_SLOT_MARKER:
                             continue
                         elif p_name:
-                            p_col, drop_col = st.columns([3, 1], vertical_alignment="center")
+                            p_col, drop_col = st.columns([3.2, 1], vertical_alignment="center")
                             with p_col:
                                 st.markdown(
-                                    f'<div class="player-slot-label"><strong>{slot_num}.{role_tag}</strong> {p_name}</div>',
+                                    f'<div class="player-slot-label"><strong>{slot_num}.</strong> {p_name}{role_suffix}</div>',
                                     unsafe_allow_html=True,
                                 )
                             with drop_col:
