@@ -441,7 +441,7 @@ def claim_spot_in_sheet(sheet_url, tee_id, col_name, player_name):
         return False, f"Error updating sheet: {e}"
 
 
-def build_player_options(roster_df):
+def build_player_options(roster_df, placeholder="-- Select Player 1 --"):
     regulars, spares = [], []
     for _, row in roster_df.iterrows():
         name = str(row.get("player_name", "")).strip()
@@ -456,7 +456,7 @@ def build_player_options(roster_df):
     regulars.sort(key=lambda n: n.lower())
     spares.sort(key=lambda n: n.lower())
 
-    return ["-- Select Player --"] + regulars + spares + ["Other / Guest"]
+    return [placeholder] + regulars + spares + ["Other / Guest"]
 
 
 # --- COMPACT SINGLE-LINE HEADER & SIDE-BY-SIDE ACTION BAR ---
@@ -495,7 +495,7 @@ if err_msg:
     st.error(f"❌ {err_msg}")
     st.stop()
 
-player_options = build_player_options(ros_df)
+player1_options = build_player_options(ros_df, placeholder="-- Select Player 1 --")
 today_date = local_today()
 
 if st.session_state.add_form_open:
@@ -509,7 +509,7 @@ if st.session_state.add_form_open:
                 )
                 booker_choice = st.selectbox(
                     "Your Name (Player 1)",
-                    options=player_options,
+                    options=player1_options,
                 )
                 custom_booker = st.text_input(
                     "If Guest, enter name:",
@@ -535,7 +535,7 @@ if st.session_state.add_form_open:
                 else:
                     final_booker = booker_choice
 
-                if not final_course or final_booker in ["", "-- Select Player --"]:
+                if not final_course or final_booker.startswith("-- Select Player") or final_booker == "":
                     st.error(
                         "Please select or enter a Golf Course and your name."
                     )
@@ -734,11 +734,15 @@ else:
                     if p_name:
                         st.write(f"**{slot_num}.** {p_name}")
                     else:
+                        slot_placeholder = f"-- Select Player {slot_num} --"
+                        slot_options = build_player_options(
+                            ros_df, placeholder=slot_placeholder
+                        )
                         c_sel, c_btn = st.columns([3, 1])
                         with c_sel:
                             selected = st.selectbox(
                                 f"Spot {slot_num}",
-                                options=player_options,
+                                options=slot_options,
                                 key=f"sel_{tid}_{slot_num}",
                                 label_visibility="collapsed",
                             )
@@ -761,7 +765,7 @@ else:
                                 else:
                                     final_name = selected
 
-                                if final_name in ["", "-- Select Player --"]:
+                                if final_name == "" or final_name.startswith("-- Select Player"):
                                     st.toast("Select your name first!", icon="⚠️")
                                 else:
                                     ok, msg = claim_spot_in_sheet(
