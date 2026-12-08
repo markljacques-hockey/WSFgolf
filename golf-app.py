@@ -176,13 +176,33 @@ div.element-container:has(.join-ready-hook) + div.element-container button:hover
     background-color: #eab308 !important;
 }}
 
+/* Force player name + Drop button to stay side-by-side on one line on iPhone */
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) {{
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: center !important;
+    gap: 8px !important;
+    margin-bottom: 6px !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(1) {{
+    flex: 1 1 auto !important;
+    min-width: 0 !important;
+}}
+div[data-testid="stHorizontalBlock"]:has(div[class*="st-key-drop_"]) > div[data-testid="stColumn"]:nth-child(2) {{
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 86px !important;
+}}
+
 /* Compact Drop / Remove player button */
 div[class*="st-key-drop_"] button {{
-    min-height: 38px !important;
-    height: 38px !important;
-    padding: 2px 8px !important;
+    min-height: 36px !important;
+    height: 36px !important;
+    padding: 2px 10px !important;
     font-size: 0.92rem !important;
     border-radius: 10px !important;
+    white-space: nowrap !important;
 }}
 
 {palette_css}
